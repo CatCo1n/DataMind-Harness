@@ -29,6 +29,7 @@ class TestSchemaMapEngine:
         md = result["schema_map_markdown"]
         # 在 pytest 测试函数里写 print(...) 时，默认会被 pytest 吞掉输出；运行命令时加上 -s，比如 pytest -m schema -s，就能在终端实时看到所有 print 内容
         # print(md)
+
         assert len(result["ranked_tables"]) >= 1
         assert "数仓血缘骨架图" in md
         for edge in result["backbone_edges"]:
