@@ -60,7 +60,7 @@ Schema-Map 数仓血缘图谱与 Table-Rank 引擎
 #     用并查集按权重选出 N-1 条无环边放进【1. 默认主干连法】，把剩下的环路边放进【2. 备选替换连法】，
 #     既保证了关键细粒度边 100% 不丢失，又通过显式分栏+防环警告阻止大模型把三角形的 3 条边同时写进一条 SQL！
 
-# 重要:这个大纲最终输出的关联不是看_relationships, _relationships决定graph里的节点边权重,,节点边权重产生生成树 决定backbone_edges和alternative_edges
+# 重要:这个大纲最终输出的关联不是看_relationships, _relationships决定graph里的节点边权重,节点边权重产生生成树 决定backbone_edges和alternative_edges
 # _relationships（全库四元组真相源 + verified_count）
 #     ↓ _build_adjacency()
 # adj（邻接表） + joined_conds（复合 ON 条件） + edge_weights（边权重）
@@ -1090,6 +1090,7 @@ class SchemaMapEngine:
         unreachable_tables: Set[str] = set()
 
         def _get_components(nodes: Set[str]) -> List[Set[str]]:
+            # 查“当前选出来的这几张表，仅靠它们彼此之间的直接外键，裂成了几座互不相连的孤岛（图论里叫连通分量）”
             active = nodes - unreachable_tables
             visited: Set[str] = set()
             comps: List[Set[str]] = []
@@ -1111,14 +1112,24 @@ class SchemaMapEngine:
 
         def _shortest_bridge_between(comp_a: Set[str], targets: Set[str]) -> List[str]:
             """在全库大图上跑多源 BFS，找从 comp_a 到 targets 任意节点的最短路径"""
+            # 就是说现在的目的是找出comp_a与targets之间的桥接表,这个得从adj拿
+            # 方法是comp_a放进队列,队列里每一个元素各自是一条path(所以套了两层[]),后续会添加以初始路径为基础的衍生路径
+            # popleft后查当前起点下path路径里最后一步有没有到达targets,没有说明需要桥接表
+            # 从adj里拿每一个关联表,和当前path拼接放进队列最后面,循环往复,直到发现某一个path能够交接targets里的某一张表,返回该path
+            # 调用完后桥接表会放进selected_set,重新计算连通分量,此时通过桥接表成功和上一轮在targets的某一张表联通
+            # 这一轮comp_a不仅仅有上一轮的comp_a,还有桥接表和targets的某一张表,继续计算其余targets,直到 len(comps) <= 1
+            # 由于是一步一步跳的,拿到的path一定是最短路
             queue = deque([[start] for start in comp_a])
             visited = set(comp_a)
             while queue:
                 path = queue.popleft()
+                # 看路线最后一步走到哪了
                 curr = path[-1]
+                #  是否到达目的节点
                 if curr in targets:
                     return path
                 for nb in adj.get(curr, ()):
+                    # 去全局关联里找关联表放进队列,也就是路线
                     if nb not in visited:
                         visited.add(nb)
                         queue.append(path + [nb])
@@ -1244,6 +1255,7 @@ class SchemaMapEngine:
 
         def _render_candidate_k(k: int) -> Tuple[str, Dict[str, Any]]:
             """完整渲染前 k 张表（含补桥与完整主干/备选 JOIN 路径），绝不半路截断字符串"""
+            #  render:渲染
             selected_k = [t for t, _ in ranked[:k]]
             sub = self.resolve_connected_subgraph(selected_k)
             f_tables = sub["final_tables"]
@@ -1292,7 +1304,12 @@ class SchemaMapEngine:
         low, high = 1, max_k
         best_rendered = ""
         best_sub: Optional[Dict[str, Any]] = None
-
+        # 二分截取的不是补完桥之后的结果，而是补桥之前的种子表。每试一个 k，都会重新跑一遍补桥。
+        # 流程:
+        # 取前 mid 张核心表；
+        # 调 resolve_connected_subgraph 补完桥表 + 算出主干/备选 JOIN 边；
+        # 把“核心表 + 桥表 + 底部全部 JOIN ON 路径”完整拼成 candidate_text；
+        # 最后才算预算：if len(candidate_text) <= token_budget_chars:。
         while low <= high:
             mid = (low + high) // 2
             candidate_text, candidate_sub = _render_candidate_k(mid)

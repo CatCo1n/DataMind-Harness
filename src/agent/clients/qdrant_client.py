@@ -91,6 +91,7 @@ class QdrantSchemaRetriever:
                     #
                     api_key=QDRANT_API_KEY or None,
                     timeout=5.0,
+                    check_compatibility=False,
                 )
                 self._backend_mode = f"qdrant_remote({QDRANT_URL})"
             else:

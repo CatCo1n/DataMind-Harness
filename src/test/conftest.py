@@ -9,12 +9,11 @@ from __future__ import annotations
 from types import SimpleNamespace
 import pytest
 
-from src.agent.middlewares.sql_safety_gate import SqlSafetyGateMiddleware
-
 
 @pytest.fixture
-def sql_gate() -> SqlSafetyGateMiddleware:
+def sql_gate():
     """提供一个默认 500 万行阈值的 SQL 安全门禁实例"""
+    from src.agent.middlewares.sql_safety_gate import SqlSafetyGateMiddleware
     return SqlSafetyGateMiddleware(max_scan_rows=5_000_000)
 
 
@@ -39,10 +38,10 @@ def make_sql_tool_request():
 @pytest.fixture
 def mock_pg_slow_query(monkeypatch):
     """Mock Fixture：伪造 PostgreSQL EXPLAIN 返回 900 万行全表扫描"""
-    from src.agent.clients import postgres_client as pg_mod
+    from src.agent.clients.postgres_client import postgres_client
 
     monkeypatch.setattr(
-        pg_mod.postgres_client,
+        postgres_client,
         "explain_query_cost",
         lambda sql: {"estimated_rows": 9_000_000, "exceeds_limit": True},
     )
