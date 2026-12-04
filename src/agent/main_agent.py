@@ -371,7 +371,7 @@ def create_main_agent(
     subagents = resolve_subagent_tools(subagent_configs, all_tools)
     attach_to_subagents(subagents, skill_catalog, skill_read_tools)
     # 生成委派上下文协议（注入主 Agent 提示词）
-    # 这是给主agent的,让他委派的时候传好字段,outpu是在上面构建subagents字典的时候给子agent传的提示词
+    # 这是给主agent的,让他委派的时候传好字段,output是在上面构建subagents字典的时候给子agent传的提示词
     delegation_prompt = get_delegation_context_prompt(subagent_configs)
 
     # ===== 5. 组装中间件栈 =====

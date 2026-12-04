@@ -33,7 +33,7 @@ class ToolsSummarizationMiddleware(AgentMiddleware):
     @property
     def name(self) -> str:
         return "ToolsSummarizationMiddleware"
-    # 作者最初的设想： 想自己手写一个中间件，给大模型提供一个 compact_conversation（压缩对话）工具，当消息太长时在提示词里提醒大模型去压缩。
+    # 最初的设想： 想自己手写一个中间件，给大模型提供一个 compact_conversation（压缩对话）工具，当消息太长时在提示词里提醒大模型去压缩。
     # 后来发现官方框架内置的 SummarizationMiddleware 已处理自动压缩,所以本中间件仅记录状态供监控
     def before_agent(self, state: Any, runtime: Runtime) -> dict[str, Any] | None:
         """检查上下文长度，必要时注入压缩提示"""

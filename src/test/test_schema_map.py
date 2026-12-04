@@ -27,8 +27,10 @@ class TestSchemaMapEngine:
             token_budget_chars=1800,
         )
         md = result["schema_map_markdown"]
+        ranked_tables = result["ranked_tables"]
         # 在 pytest 测试函数里写 print(...) 时，默认会被 pytest 吞掉输出；运行命令时加上 -s，比如 pytest -m schema -s，就能在终端实时看到所有 print 内容
-        # print(md)
+        print(md)
+        print(ranked_tables)
 
         assert len(result["ranked_tables"]) >= 1
         assert "数仓血缘骨架图" in md
@@ -41,6 +43,7 @@ class TestSchemaMapEngine:
         sub = schema_map_engine.resolve_connected_subgraph(
             ["dim_customers", "fact_returns"]
         )
+        print(sub)
         # 客户表与退货表没有直接外键，必须通过 fact_orders 桥接
         assert "fact_orders" in sub["final_tables"]
         assert "fact_orders" in sub["bridge_tables"]

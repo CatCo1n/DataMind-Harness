@@ -147,7 +147,7 @@ async def stream_chat_response(
     last_todos_sig = None  # 上次已发射的 todo 列表签名（去重）
     # 对审查路由决策 review_decision 做 JSON 指纹去重，防止同一条决策被重复记录。
     last_review_sig = None
-    # 专门用来按时间顺序记下 Agent 这轮的控制流轨迹,专门用来按时间顺序记下 Agent 这轮的控制流轨迹
+    # 专门用来按时间顺序记下 Agent 这轮的控制流轨迹
     harness_trace: list = []  # Harness 阶段流转 trace（P3 可观测）
     grader_span = None        # 评审器持续计时 Span（跨越 start / end 两次异步迭代）
 
@@ -223,7 +223,7 @@ async def stream_chat_response(
                     # --- 结构化 todo 列表（来自 TodoListMiddleware 的 write_todos 状态）---
                     todos = chunk.get("todos")
                     if todos is not None:
-                        # 这个chunk是tools 节点刚执行完 write_todos 工具,更新state的那一刻发出来的
+                        # 这个chunk是tools 节点刚执行完 write_todos 工具,通过command更新state的那一刻发出来的
                         # 所以此时harness还没改Plan
                         # 这里判断todos是否发生变动告知前端
                         todos_sig = json.dumps(todos, ensure_ascii=False, sort_keys=True)

@@ -381,7 +381,7 @@ class HarnessPhaseMiddleware(AgentMiddleware):
     #     # 来自 FilesystemMiddleware（文件工作区虚拟状态）
     #     "files": {},
     #
-    #     # ================= 3. 咱们自定义的 HarnessPhaseState (harness.py#L122-L145) =================
+    #     # ================= 3. 自定义的 HarnessPhaseState (harness.py#L122-L145) =================
     #     "phase": "executing",            # 当前阶段: planning / executing / reviewing / result
     #     "plan": {"steps": [...]},        # 从 todos 同步过来的结构化 Plan 快照
     #     "review_decision": {             # 审查路由器本轮决策（审/跳过、命中哪个 task_type）

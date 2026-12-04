@@ -365,6 +365,9 @@ class SchemaMapEngine:
                 dirty = dirty or added
 
         raw_seeds = raw_data.get("golden_sql_seed", []) or []
+        # 老格式：以前 schema_lineage.yaml 里的 golden_sql_seed 是一堆纯 SQL 字符串；
+        # 新格式：引入 Qdrant 后变成了带问题和表名的字典 {"question": "...", "sql": "...", "tables": [...]}。
+        # _normalize_golden_sql_seeds就是旧->新的方法
         seed_sqls, normalized_golden = self._normalize_golden_sql_seeds(
             raw_seeds, set(self._schema.keys())
         )
@@ -373,6 +376,7 @@ class SchemaMapEngine:
         # 加载已缓存的离线表画像 table_profiles
         raw_profiles = raw_data.get("table_profiles", {})
         if isinstance(raw_profiles, dict):
+            # dict.update() 是 Python 字典内置的批量合并方法，把另一个字典里的所有键值对并进当前字典里
             self._table_profiles.update(raw_profiles)
 
         if seed_sqls:
@@ -645,12 +649,67 @@ class SchemaMapEngine:
                 records.append({"question": q_str, "sql": sql_str, "tables": tables})
         return sql_list, records
 
+    @staticmethod
+    def _sample_column_values(table_name: str, meta: Dict[str, Any], limit: int = 5) -> Dict[str, List[str]]:
+        """离线采样每张表的日期列与枚举字符串列样本值（跳过主键、纯金额及隐私敏感列），供模型写 SQL 避免格式/枚举试错"""
+        pk = str(meta.get("primary_key", "")).lower()
+        sensitive_kws = ("phone", "mobile", "email", "id_card", "password", "secret", "token")
+        skip_numeric_kws = ("amount", "price", "profit", "cost", "fee", "qty", "score", "days", "stock")
+
+        target_cols: List[str] = []
+        for col in meta.get("columns", []):
+            c_name = str(col.get("name", ""))
+            c_lower = c_name.lower()
+            c_type = str(col.get("type", "")).upper()
+            if not c_name or c_lower == pk or c_lower.endswith("_id"):
+                continue
+            if any(sk in c_lower for sk in sensitive_kws):
+                continue
+            if any(nk in c_lower for nk in skip_numeric_kws):
+                continue
+            is_date = any(dt in c_type for dt in ("DATE", "TIME")) or "date" in c_lower
+            is_str = any(st in c_type for st in ("CHAR", "TEXT", "STR"))
+            if is_date or is_str:
+                target_cols.append(c_name)
+
+        if not target_cols:
+            return {}
+
+        res = postgres_client.execute_readonly_query(f"SELECT * FROM {table_name} LIMIT {limit}")
+        rows = res.get("rows", []) or []
+        if not rows:
+            return {}
+
+        samples: Dict[str, List[str]] = {}
+        for c_name in target_cols:
+            vals: List[str] = []
+            for row in rows:
+                raw = row.get(c_name)
+                if raw is None:
+                    continue
+                s = str(raw).strip()
+                if not s:
+                    continue
+                if len(s) > 20:
+                    s = s[:19] + "…"
+                if s not in vals:
+                    vals.append(s)
+                if len(vals) >= 3:
+                    break
+            if vals:
+                samples[c_name] = vals
+        return samples
+
     def _ensure_table_profiles(self) -> bool:
-        """离线第 1 步：对缺失画像的新表自动抽样并由 LLM（或元数据合成）补齐业务描述与同义词"""
+        """离线第 1 步：对缺失画像或缺失字段样本的表自动抽样并由 LLM（或元数据合成）补齐业务描述、同义词与样本值"""
         changed = False
         for table_name, meta in self._schema.items():
             existing = self._table_profiles.get(table_name)
             if isinstance(existing, dict) and existing.get("business_description"):
+                # 已有业务画像但缺少列样本值时，自动增量补齐 column_samples
+                if "column_samples" not in existing:
+                    existing["column_samples"] = self._sample_column_values(table_name, meta)
+                    changed = True
                 continue
 
             desc = str(meta.get("description", "") or f"数仓表 {table_name}")
@@ -696,28 +755,35 @@ class SchemaMapEngine:
                 "business_description": desc,
                 "synonyms": list(dict.fromkeys(synonyms)),
                 "column_glossary": col_glossary,
+                "column_samples": self._sample_column_values(table_name, meta),
             }
             changed = True
         return changed
 
     def _build_table_card_text(self, table_name: str, meta: Dict[str, Any]) -> Dict[str, Any]:
-        """离线第 2 步：将单张表的表名 + 描述 + 离线画像同义词 + 字段注释拼成一张 Table Card"""
+        """离线第 2 步：将单张表的表名 + 描述 + 离线画像同义词 + 字段注释 + 样本枚举值拼成一张 Table Card"""
         prof = self._table_profiles.get(table_name, {}) or {}
         b_desc = prof.get("business_description") or meta.get("description", "")
         synonyms = prof.get("synonyms", []) or []
         glossary = prof.get("column_glossary", {}) or {}
+        samples_map = prof.get("column_samples", {}) or {}
 
         col_parts: List[str] = []
+        sample_tokens: List[str] = []
         for col in meta.get("columns", []):
             c_name = str(col.get("name", ""))
             c_comm = glossary.get(c_name) or str(col.get("comment", ""))
             col_parts.append(f"{c_name}({c_comm})" if c_comm else c_name)
+            for sv in samples_map.get(c_name, [])[:3]:
+                if sv not in sample_tokens:
+                    sample_tokens.append(str(sv))
 
         card_text = (
             f"表名: {table_name}\n"
             f"业务描述: {b_desc} {meta.get('description', '')}\n"
             f"业务同义词: {', '.join(str(s) for s in synonyms)}\n"
-            f"核心字段: {', '.join(col_parts)}"
+            f"核心字段: {', '.join(col_parts)}\n"
+            f"样本枚举值: {', '.join(sample_tokens)}"
         )
         return {"card_text": card_text, "synonyms": synonyms}
 
@@ -782,7 +848,7 @@ class SchemaMapEngine:
 
     def learn_from_executed_sql(self, sql: str, question: str = "") -> int:
         # 每当大模型在线上调用 execute_readonly_sql(sql) 真正执行成功并查出非空数据时
-        # 会调用本方法提取出用到的表名 tables,更新qdrant
+        # 会调用本方法提取出用到的表名 tables,更新qdrant和lineage
         self.load_schema()
         changed = self.mine_join_edges_from_sql_history([sql], persist=False, only_new=False)
         tables = self._extract_tables_from_sql(sql, set(self._schema.keys()))
@@ -1187,7 +1253,7 @@ class SchemaMapEngine:
         # 按权重从高到低排序，用并查集 (Union-Find) 选出无环最大生成树主干，其余归入备选替换边
         candidate_edges.sort(key=lambda e: (-e["weight"], e["u"], e["v"]))
         parent = {t: t for t in active_tables}
-
+        # 找顶层父类,并更新parent
         def _find(x: str) -> str:
             while parent[x] != x:
                 parent[x] = parent[parent[x]]
@@ -1271,9 +1337,16 @@ class SchemaMapEngine:
                 meta = schema.get(t_name, {})
                 score = score_map.get(t_name, 0.0)
                 bridge_tag = " [自动补全桥表]" if t_name in b_set else ""
-                cols = ", ".join(
-                    f"{c['name']}({c['type']})" for c in meta.get("columns", [])
-                )
+                samples_map = (self._table_profiles.get(t_name, {}) or {}).get("column_samples", {}) or {}
+                col_strs = []
+                for c in meta.get("columns", []):
+                    c_name, c_type = c["name"], c["type"]
+                    s_vals = samples_map.get(c_name)
+                    if s_vals:
+                        col_strs.append(f"{c_name}({c_type}, 例:{'/'.join(str(v) for v in s_vals[:3])})")
+                    else:
+                        col_strs.append(f"{c_name}({c_type})")
+                cols = ", ".join(col_strs)
                 md_lines.append(
                     f"{rank_idx}. **{t_name}** [TableRank={score:.3f}]{bridge_tag} — {meta.get('description', '')}\n"
                     f"   - 主键: `{meta.get('primary_key', 'id')}` | 字段: {cols}"

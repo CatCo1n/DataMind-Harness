@@ -473,7 +473,7 @@ class MemoryKeeper:
         # 这里的save_preferences干的是把偏好合并揉成一个干净的字典,存进 ("user-preferences", user_id)
         # (archive_episode情节记忆存进("memories", <user_id>, "episodic"))
         # 而下面的upsert_semantic干的是把每一个偏好单独存成MemoryItem,存进 ("memories", user_id, "semantic")
-        # 而且更重要的是存MemoryItem的时候有lianggekey1,一个是mongodb_store自己生成的key:sem_uuid
+        # 而且更重要的是存MemoryItem的时候有两个key,一个是mongodb_store自己生成的key:sem_uuid
         # 还有一个是value里边的内部key,可能是preferred_chart_type之类的
         # 而遗忘逻辑(forget())是这么运作的
         # 假设数据库里现在有 5 条记录

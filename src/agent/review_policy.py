@@ -184,6 +184,7 @@ class ReviewPolicy:
         #  rubric 就统一覆盖写成 "review"，没 rubric 就写成 "skip"
         # 就算开局误判成了 "skip",如果ReviewExecutionGate 发现调用了工具之类的,会升级
         decision = {**route.model_dump(), "decision": "review" if rubric else "skip", "source": source}
+        # 每一轮循环,以便接收评审
         update = {
             # ===== 【本项目自定义的 Harness 扩展字段】（共 5 个）=====
             "review_decision": decision,

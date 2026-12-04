@@ -150,6 +150,7 @@ class AgentLoader:
                 return existing
             # 1. 只有当前用户没有 session 时，才去拿这个用户的独立锁
             # 下面只是拿到了锁对象,并不是拿到进入权
+            # 每一次执行 asyncio.Lock() 都会创建一个全新的、独立的锁对象
             build_lock = self._session_build_locks.setdefault(user_id, asyncio.Lock())
 
         async with build_lock:

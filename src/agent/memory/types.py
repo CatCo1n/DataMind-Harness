@@ -70,7 +70,7 @@ class MemoryItem:
     last_accessed_at: str = ""
     access_count: int = 0
     ttl_days: Optional[int] = None
-
+    # __post_init__ 是 Python dataclasses 模块里的一个特殊方法，在 @dataclass 装饰的类实例初始化完成后自动调用。
     def __post_init__(self) -> None:
         stamp = now_iso()
         if not self.id:
