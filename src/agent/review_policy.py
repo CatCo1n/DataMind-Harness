@@ -185,10 +185,15 @@ class ReviewPolicy:
         # 就算开局误判成了 "skip",如果ReviewExecutionGate 发现调用了工具之类的,会升级
         decision = {**route.model_dump(), "decision": "review" if rubric else "skip", "source": source}
         # 每一轮循环,以便接收评审
+        # 就是说grader产出json结构由对其转换乘特定的字段,然后我们在harness中间件里,打包成自定义的ReviewResult类
+        # 我们费劲巴拉判断路由意图,就是为了持久化+给后端看,还有就是判断要不要质检,不是给模型看的,模型全靠提示词自主判断
+        # 要是我们判断路由意图与模型判断的不一样咋办?
+        # 路由判轻了 - 由升级兜底逻辑中间件
+        # 路由判重了 - 不影响,也就多进行一次质检而已
         update = {
             # ===== 【本项目自定义的 Harness 扩展字段】（共 5 个）=====
-            "review_decision": decision,
-            "review_result": None,
+            "review_decision": decision,# 这个不是给模型看的,模型看不到state,给后端看的
+            "review_result": None, # 这个就是打包好的ReviewResult,要持久化
             "_review_start": turn_start(state.get("messages", [])),
             "_review_write_attempted": False,
             "_review_signals": [],
@@ -218,6 +223,7 @@ class ReviewPolicy:
             # 当本地规则拿不准时，呼叫大模型做智能裁决，并带有企业级安全兜底
             source = "model"
             try:
+                # 这里对输出结果结构化了,ReviewRoute
                 route = ReviewRoute.model_validate(self.chain().invoke(
                     self.input(state), config={"tags": ["review_router"]}))
             except Exception as exc:

@@ -58,10 +58,12 @@ class ReviewExecutionGate(AgentMiddleware):
         self.config = config
 
     def after_agent(self, state, runtime):
+        # 框架底层如果rubric字段你为空不会拉起质检模型
         signals, writes = execution_signals(state)
         updates = {"_review_signals": signals, "_review_write_attempted": writes}
         if not signals or self.config.get("review", {}).get("mode") == "never":
             return updates
+        # 由修改痕迹但是rubric为空,此时就是我们自己的路由判断判轻了,需要升级级别
         if not state.get("rubric"):
             route = ReviewRoute(decision="review", reason="执行信号升级", checks=["sources", "constraints"])
             rubric = compose_rubric(route, self.config)
@@ -81,6 +83,7 @@ class SafeRubricMiddleware(RubricMiddleware):
     def after_agent(self, state, runtime):
         if state.get("_review_write_attempted"):
             # 如果模型调用了写操作工具,不让跳转,防止重写
+            # ReviewExecutionGate更新_review_write_attempted,review_decision,rubric字段,升级审批级别
             return self._write_reviewer.after_agent(state, runtime)
         return super().after_agent(state, runtime)
 
