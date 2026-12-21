@@ -239,6 +239,8 @@ class SchemaMapEngine:
 
     def load_schema(self, force_refresh: bool = False) -> Dict[str, Dict[str, Any]]:
         # 执行完这个函数后关系字典和schema_lineage都是最新状态
+        # 这里由bug,就是表结构变了但是拿的还是redis旧缓存
+        # 这里等着模型报错然后,传force_refresh更新还是太抽象了,得改
         with self._lock:
             if not force_refresh:
                 # 1. 先看 Redis 缓存里有没有存好的表结构
@@ -318,6 +320,7 @@ class SchemaMapEngine:
         dirty = False
 
         # 0. 首次从 schema_lineage.yaml 加载持久化关系（同时自动对文件做四元组去重）
+        # 现在qdrant里存了表画像和gold_sql,到时候存relationships
         if not self._yaml_loaded_once:
             self._yaml_loaded_once = True
             rel_list = raw_data.get("relationships", []) or []

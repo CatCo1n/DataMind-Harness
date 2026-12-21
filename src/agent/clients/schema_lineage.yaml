@@ -3,6 +3,32 @@
 # 1. 严格按规范化四元组 (left_table, left_col, right_table, right_col) 唯一去重
 # 2. 汇集三层探边漏斗成果: physical_fk / sql_ast_mined / inclusion_llm_verified
 # 3. 缓存离线 LLM 表画像 (table_profiles) 与历史黄金 SQL 问答对，用于灌入 Qdrant 向量库
+# datamind_table_cards
+# {
+#  "id": "0c33e770-8986-56bb-9663-e62754cfaa73",
+#  "vector": [0.0533, -0.1024, 0.0, 0.0, 0.0737, "... 共 256 维"],
+#  "payload": {
+#    "table_name": "dim_customers",
+#    "card_text": "表名: dim_customers\n业务描述: 客户主数据维度表，记录企业客户所属大区、城市、VIP等级与联系方式 客户维度表（城市、区域、客户等级、注册渠道）\n业务同义词: 客户, 买家, 采购方, 区域, 大区, 城市, VIP等级, 华东, 华南, 华北\n核心字段: customer_id(客户唯一主键), customer_name(企业客户名称), region(所属销售大区), city(所在城市), vip_tier(客户价值分层等级), phone_masked(脱敏联系电话)\n样本枚举值: 上海智行工业集团, 杭州云途科技, 深圳鹏城精密制造, 华东, 华南, 华北, 上海, 杭州, 深圳, S, A, B",
+#    "synonyms": ["客户", "买家", "采购方", "区域", "大区", "城市", "VIP等级", "华东", "华南", "华北"]
+#  }
+#}
+#datamind_golden_sqls
+# {
+#  "id": "1ece7c1b-76fd-578f-bbbe-fd29022ec4ad",
+#  "vector": [0.036, 0.0, 0.0, 0.0, 0.1802, "... 共 256 维 (由 question + sql + tables 编码)"],
+#  "payload": {
+#    "question": "分析各供应商及商品赚了多少钱（毛利利润）与退货退款金额对比",
+#    "sql": "SELECT s.supplier_name, p.product_name, SUM(oi.line_profit) AS profit, SUM(r.refund_amount) AS refund\nFROM fact_order_items oi\nJOIN fact_orders o ON oi.order_id = o.order_id\nJOIN dim_products p ON oi.product_id = p.product_id\nJOIN dim_suppliers s ON p.supplier_id = s.supplier_id\nLEFT JOIN fact_returns r ON oi.order_id = r.order_id AND oi.product_id = r.product_id\nGROUP BY s.supplier_name, p.product_name",
+#    "tables": [
+#      "dim_products",
+#      "dim_suppliers",
+#      "fact_order_items",
+#      "fact_orders",
+#      "fact_returns"
+#    ]
+#  }
+#}
 # ============================================================
 
 relationships:
