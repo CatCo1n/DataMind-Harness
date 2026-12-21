@@ -25,6 +25,14 @@ def execution_signals(state):
             ):
                 writes = True
                 signals.add("write_or_execution_attempt")
+            if name in (
+                "execute_readonly_sql",
+                "query_duckdb_olap",
+                "submit_heavy_analytics_job",
+                "generate_echarts_schema",
+            ):
+                # 只要本轮真正查了数仓或生成了图表，哪怕只调用 1 次且未写库，也必须升级拉起质检核对数据口径（writes 保持 False，允许打回重写）
+                signals.add("data_query_executed")
             if name == "task":
                 # Child tool traces may not be present in the parent's state.
                 # Conservatively suppress automatic replay for delegated work.
@@ -52,6 +60,9 @@ class ReviewExecutionGate(AgentMiddleware):
     """Register AFTER RubricMiddleware so reverse after_agent order runs us first."""
     # 监控 Agent 实际调了什么工具。如果发现它做了高危操作或复杂调用，立刻把审查级别动态升级，并给安全审查器打上标记。
     # 配合SafeRubricMiddleware使用,先做升级,然后审查
+    # 现在有一种情况
+    # 比如后端误判断路由不需要进行审批,但是模型却查询然后对结果进行了处理,但是由于没有进行写操作,审批级别不会升级,也就是质检模型不会被拉起,此时模型的结果可能是错误的
+    # 修改成只要本轮调过任何数仓查数/图表工具,门禁就会升级级别就好了
     state_schema = HarnessPhaseState
 
     def __init__(self, config):
@@ -63,7 +74,7 @@ class ReviewExecutionGate(AgentMiddleware):
         updates = {"_review_signals": signals, "_review_write_attempted": writes}
         if not signals or self.config.get("review", {}).get("mode") == "never":
             return updates
-        # 由修改痕迹但是rubric为空,此时就是我们自己的路由判断判轻了,需要升级级别
+        # 由修改痕迹但是rubric为空,此时就是我们自己的路由判断判轻了,但是模型却进行了sql更新之类的,需要升级级别
         if not state.get("rubric"):
             route = ReviewRoute(decision="review", reason="执行信号升级", checks=["sources", "constraints"])
             rubric = compose_rubric(route, self.config)
