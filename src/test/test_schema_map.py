@@ -21,6 +21,17 @@ class TestSchemaMapEngine:
 
     def test_binary_search_keeps_join_paths_intact(self):
         """二分查找控预算时，宁可少选表也绝不截断底部的 JOIN ON 路径"""
+        # 这里有bug,最终选取的表里没有dim_customers,导致查询不了地区
+        # 本质原因是dim_customers不是桥接表,他是一个叶子节点,所以如果tok里没有这张表的话,bfs的时候也不会拉进来
+        # 之所以topk里没有是因为damping=0.85 把本该排前 3 的 dim_customers 挤到了第 4 名，刚好被 k=3 截在了门外
+        # damping 叫 PageRank 阻尼系数（0 到 1 之间），本质上就是移动加权：
+        # 最终得分=(1−damping)×用户提问语义分+damping×沿外键游走传过来的图分
+        # 公式也可以理解为全概率公式,下一步停在u的概率P(u) = 空降概率*空降到u的概率 + 沿着边概率*走到u的概率
+        # 现在damping太大,导致用户提问语义分占比非常小,又因为dim_products关联分比较大,分数排在dim_customers前面,top3的时候给他挤出去了
+        # damping调小一点就行了
+        # 还记得之前说过每走一步,会有概率空降到某一个节点吗,就是这个damping决定的
+        # 动作 A（概率 = 1 - damping）：按用户提问“空降”到某张表
+        # 动作 B（概率 = damping）：顺着当前表的外键，走去相邻的下一张表
         result = schema_map_engine.build_schema_map_prompt(
             query="查询华东区客户的订单与退货金额",
             top_k=5,

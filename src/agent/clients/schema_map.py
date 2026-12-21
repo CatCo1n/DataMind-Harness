@@ -1009,7 +1009,7 @@ class SchemaMapEngine:
         self,
         query: str = "",
         seed_tables: Optional[List[str]] = None,
-        damping: float = 0.85,
+        damping: float = 0.65,
         iterations: int = 30,
     ) -> List[Tuple[str, float]]:
         # 加权规则:
@@ -1110,7 +1110,7 @@ class SchemaMapEngine:
             return sorted(scores.items(), key=lambda x: x[1], reverse=True)
         except ImportError:
             pass
-
+        # 兜底人工图
         scores = dict(personalization)
         for _ in range(iterations):
             new_scores = {}

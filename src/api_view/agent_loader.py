@@ -16,7 +16,7 @@ from .web_config import get_db
 @dataclass
 class AgentSession:
     """一个用户独享的 Agent、稳定沙箱 Proxy 与串行运行锁。"""
-    # gent 自己的聊天记录,会话记录和状态全在 MongoDB，运行时的 session 对象在内存里，而 PostgreSQL 存的是“被分析的企业业务数仓数据”，根本不存聊天记录
+    # agent 自己的聊天记录,会话记录和状态全在 MongoDB，运行时的 session 对象在内存里，而 PostgreSQL 存的是“被分析的企业业务数仓数据”，根本不存聊天记录
     # session对象的作用是存个人agent和隔离容器
     # 由于聊天记录和状态都在mongo,后端重启也不会丢失会话记录和上下文
     # session里最重要的是就是由creat_main_agent创建出来的agent,里面实现了隔离容器沙箱,熔断记录还有各种的初始化
@@ -229,8 +229,8 @@ class AgentLoader:
         db = get_db()
         await db.conversations.update_one(
             {"thread_id": thread_id},
-            {"$set": {"user_id": user_id, "title": title, "updated_at": datetime.now().isoformat()},
-             "$setOnInsert": {"created_at": datetime.now().isoformat()}},
+            {"$set": {"user_id": user_id, "updated_at": datetime.now().isoformat()},
+             "$setOnInsert": {"title": title, "created_at": datetime.now().isoformat()}},
             upsert=True,
         )
 

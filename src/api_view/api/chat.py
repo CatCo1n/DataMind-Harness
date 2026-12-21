@@ -169,7 +169,7 @@ async def stream_chat_response(
     # 如果某个用户的沙箱在跑一个几分钟的脚本误杀就不好了
     lease_acquired = sandbox_manager.acquire_lease(user_id)
     # 沙箱是用户从预热器认领的,需要放进上下文使用
-    # 还记得creat_main_aagent里调用过set_sandbox存代理沙箱吗,此时放进内存字典里了
+    # 还记得creat_main_agent里调用过set_sandbox存代理沙箱吗,此时放进内存字典里了
     # 这里是去除然后放进_request_sandbox这个ContextVar
     # ContextVar.set() 返回一个 Token 对象,主要用于后续的恢复操作
     # 取出的时候优先从ContextVar取,没有的话就用userid从内存字典取

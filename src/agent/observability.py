@@ -22,7 +22,7 @@ _current = ContextVar('datamind_trace', default=None)
 _client = None
 _client_lock = threading.Lock()
 # 1. 外部调用chat接口,会调用stream_chat_response的修饰器@traced_stream
-# 修饰器内部创建Trace对象,初始化的时候创建链路根节点name='erp.request',以及监听器callback,并存到_current:ContextVar
+# 修饰器内部创建Trace对象,初始化的时候创建链路根节点name='datamind.request',以及监听器callback,并存到_current:ContextVar
 # 2. 接着调用stream_chat_response,里面调用traced_config,将刚创建的监听器传入运行时配置config里(字典)\
 # 这个config要在astream(input=..., config=config)的时候传给 LangGraph
 # 由于MetadataCallback 继承了BaseCallbackHandler
@@ -119,6 +119,7 @@ class Trace:
     def start(self, name, parent=None, generation=False):
         if not self.root: return None
         try:
+            # 不传parent就是self.root.id,也就是开辟根节点下第一个节点
             return self.client.start_observation(name=name, as_type='generation' if generation else 'span',
                 trace_context={'trace_id': self.root.trace_id, 'parent_span_id': (parent or self.root).id})
         except Exception: return None
