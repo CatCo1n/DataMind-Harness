@@ -42,6 +42,7 @@ class TestAgentLoaderConcurrency:
             )
 
         sessions = asyncio.run(run())
+        # 如果已经创建session,会把session返回
         assert len(sessions) == 200
         assert all(s is sessions[0] for s in sessions)
         assert build_count == 1

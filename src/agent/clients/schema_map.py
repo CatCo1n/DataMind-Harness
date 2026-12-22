@@ -1326,6 +1326,8 @@ class SchemaMapEngine:
 
         def _render_candidate_k(k: int) -> Tuple[str, Dict[str, Any]]:
             """完整渲染前 k 张表（含补桥与完整主干/备选 JOIN 路径），绝不半路截断字符串"""
+            # todo 后面可以在md加上列详情
+
             #  render:渲染
             selected_k = [t for t, _ in ranked[:k]]
             sub = self.resolve_connected_subgraph(selected_k)

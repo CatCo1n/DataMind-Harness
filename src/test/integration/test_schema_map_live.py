@@ -1,24 +1,13 @@
-"""Schema-Map 血缘图、子图补桥与二分控预算单元测试"""
+"""Schema-Map 集成测试（联调真实 PostgreSQL / Redis / Qdrant / YAML 血缘文件）"""
 from __future__ import annotations
 
 import pytest
-from src.agent.clients.schema_map import SchemaMapEngine, schema_map_engine
+from src.agent.clients.schema_map import schema_map_engine
 
 
 @pytest.mark.schema
-@pytest.mark.unit
-class TestSchemaMapEngine:
-    def test_canonical_4tuple_is_order_independent(self):
-        """正反顺序的四元组必须归一化为完全一致的 Key"""
-        forward = SchemaMapEngine._canonical_4tuple(
-            "fact_orders", "customer_id", "dim_customers", "customer_id"
-        )
-        backward = SchemaMapEngine._canonical_4tuple(
-            "dim_customers", "customer_id", "fact_orders", "customer_id"
-        )
-        assert forward == backward
-        assert forward == ("dim_customers", "customer_id", "fact_orders", "customer_id")
-
+@pytest.mark.integration
+class TestSchemaMapIntegration:
     def test_binary_search_keeps_join_paths_intact(self):
         """二分查找控预算时，宁可少选表也绝不截断底部的 JOIN ON 路径"""
         # 这里有bug,最终选取的表里没有dim_customers,导致查询不了地区
@@ -70,4 +59,3 @@ class TestSchemaMapEngine:
 
         assert "fact_order_items" in top3_profit
         assert "fact_quality_claims" in top3_claim
-

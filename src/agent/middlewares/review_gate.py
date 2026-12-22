@@ -62,7 +62,7 @@ class ReviewExecutionGate(AgentMiddleware):
     # 配合SafeRubricMiddleware使用,先做升级,然后审查
     # 现在有一种情况
     # 比如后端误判断路由不需要进行审批,但是模型却查询然后对结果进行了处理,但是由于没有进行写操作,审批级别不会升级,也就是质检模型不会被拉起,此时模型的结果可能是错误的
-    # 修改成只要本轮调过任何数仓查数/图表工具,门禁就会升级级别就好了
+    # 修改成只要本轮调过任何数仓查数/图表工具,门禁就会升级级别就好了(已修改)
     state_schema = HarnessPhaseState
 
     def __init__(self, config):
