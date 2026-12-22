@@ -381,7 +381,8 @@ class SchemaMapEngine:
         if isinstance(raw_profiles, dict):
             # dict.update() 是 Python 字典内置的批量合并方法，把另一个字典里的所有键值对并进当前字典里
             self._table_profiles.update(raw_profiles)
-
+        # 从历史黄金 SQL 里用 sqlglot 挖 JOIN ON 边,放进内存以及lineage
+        # 还有一个方法叫learn_from_executed_sql,模型执行一条sql之后更新_golden_sql_records和qdrant
         if seed_sqls:
             mined_new = self.mine_join_edges_from_sql_history(
                 seed_sqls, persist=False, only_new=True
@@ -732,6 +733,7 @@ class SchemaMapEngine:
                     from ..config import get_llm
 
                     class _LLMTableProfile(BaseModel):
+                        # 模型改错只能人工取文件修改了,qdrant也会在load_schema里upsert更新
                         business_description: str = Field(description="一句话中文业务含义")
                         synonyms: List[str] = Field(default_factory=list, description="5~10个业务同义词或常见口语问法")
                         column_glossary: Dict[str, str] = Field(default_factory=dict, description="字段名到中文含义映射")
@@ -1336,6 +1338,7 @@ class SchemaMapEngine:
                 "## 🗺️ 数仓血缘骨架图 (Schema-Map via Two-Phase Table-Rank)",
                 f"针对查询意图「{query or '全库概览'}」，选出核心表与自动补全桥表共 {len(f_tables)} 张：",
             ]
+            # 采样是在存表画像的时候做的
             for rank_idx, t_name in enumerate(f_tables, 1):
                 meta = schema.get(t_name, {})
                 score = score_map.get(t_name, 0.0)
