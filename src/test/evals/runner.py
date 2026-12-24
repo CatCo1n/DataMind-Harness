@@ -205,11 +205,13 @@ class AgentE2ERunner(ComponentRunner):
         username: str = "评测机器人",
         timeout_s: float = 300.0,
         attach_pg: bool = True,
+        exp_name: str = "eval",
     ) -> None:
         super().__init__()
         self._user_id = user_id
         self._username = username
         self._timeout_s = timeout_s
+        self._exp_name = exp_name
         self._loop = asyncio.new_event_loop()
         self._session = None
         if attach_pg:
@@ -285,7 +287,29 @@ class AgentE2ERunner(ComponentRunner):
 
         session = await self._get_session()
         thread_id = f"eval-{case.id}-t{trial.trial_index}-{uuid.uuid4().hex[:8]}"
-        config = {"configurable": {"thread_id": thread_id, "user_id": self._user_id}}
+        ls_run_id = uuid.uuid4()
+        # 若当前已在 langsmith.evaluate() 的 Experiment 上下文中，不强行覆盖 root run_id，使整棵 LangGraph 调用树自动挂载到对应 Dataset Example 下
+        in_ls_exp = False
+        try:
+            from langsmith.run_helpers import get_current_run_tree
+            in_ls_exp = get_current_run_tree() is not None
+        except Exception:
+            in_ls_exp = False
+
+        config: Dict[str, Any] = {
+            "configurable": {"thread_id": thread_id, "user_id": self._user_id},
+            "run_name": f"[{case.id}] {case.title}",
+            "tags": [self._exp_name, case.bucket, case.id],
+            "metadata": {
+                "exp_name": self._exp_name,
+                "case_id": case.id,
+                "bucket": case.bucket,
+                "title": case.title,
+                "trial_index": trial.trial_index,
+            },
+        }
+        if not in_ls_exp:
+            config["run_id"] = ls_run_id
 
         final_state: Dict[str, Any] = {}
         interrupted = False
@@ -332,7 +356,7 @@ class AgentE2ERunner(ComponentRunner):
                 sandbox_manager.release_lease(self._user_id)
             session.run_lock.release()
 
-        self._parse_state(final_state, interrupted, interrupt_payloads, thread_id, trial)
+        self._parse_state(final_state, interrupted, interrupt_payloads, thread_id, str(ls_run_id), trial)
 
     def _parse_state(
         self,
@@ -340,6 +364,7 @@ class AgentE2ERunner(ComponentRunner):
         interrupted: bool,
         interrupt_payloads: List[Any],
         thread_id: str,
+        ls_run_id: str,
         trial: TrialRecord,
     ) -> None:
         from langchain_core.messages import AIMessage, ToolMessage
@@ -363,6 +388,8 @@ class AgentE2ERunner(ComponentRunner):
                     ordered.append(step)
                 step.result = _message_text(msg.content)[:4000]
                 step.status = "error" if getattr(msg, "status", "success") == "error" else "success"
+                if step.status == "success" and tool_step_failed(step):
+                    step.status = "error"
 
         trial.output = output
         # 组件级步骤放前面，Agent 真实工具调用追加在后面
@@ -371,6 +398,7 @@ class AgentE2ERunner(ComponentRunner):
         review_decision = state.get("review_decision") or {}
         trial.outcome["agent"] = {
             "thread_id": thread_id,
+            "langsmith_run_id": ls_run_id,
             "route": review_decision.get("decision"),
             "review_decision": to_jsonable(review_decision),
             "review_result": to_jsonable(state.get("review_result")),

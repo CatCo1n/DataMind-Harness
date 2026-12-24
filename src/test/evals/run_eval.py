@@ -166,6 +166,124 @@ def _aggregate_case_status(trial_statuses: List[CaseStatus]) -> CaseStatus:
     return "PASS"
 
 
+def _langsmith_enabled() -> bool:
+    import src.agent.env_utils  # noqa: F401
+    flag = os.environ.get("LANGSMITH_TRACING", os.environ.get("LANGCHAIN_TRACING_V2", "")).strip().lower()
+    has_key = bool(os.environ.get("LANGSMITH_API_KEY", os.environ.get("LANGCHAIN_API_KEY", "")).strip())
+    return flag == "true" and has_key
+
+
+def _flush_and_push_langsmith_feedback(
+    feedback_items: List[tuple[str, CaseStatus, List[GradeResult], List[str]]]
+) -> int:
+    """等待 LangSmith 异步 Tracer 刷盘完成后，将离线评委分数与扣分理由回传到对应 Trace 的 Feedback 栏。"""
+    if not feedback_items or not _langsmith_enabled():
+        return 0
+    try:
+        from langchain_core.tracers.langchain import wait_for_all_tracers
+        from langsmith import Client
+
+        wait_for_all_tracers()
+        client = Client()
+        proj_id = None
+        try:
+            proj_name = os.environ.get("LANGSMITH_PROJECT", "default")
+            proj_id = client.read_project(project_name=proj_name).id
+        except Exception:
+            proj_id = None
+
+        extra_kw = {"project_id": proj_id} if proj_id is not None else {}
+        pushed = 0
+        for run_id, status, grades, reasons in feedback_items:
+            if not run_id:
+                continue
+            overall_score = 1.0 if status == "PASS" else (0.0 if status == "FAIL" else None)
+            client.create_feedback(
+                run_id=run_id,
+                key="eval_status",
+                score=overall_score,
+                value=status,
+                comment="; ".join(reasons)[:500] if reasons else "ALL PASS",
+                **extra_kw,
+            )
+            for g in grades:
+                if g.severity not in ("redline", "required"):
+                    continue
+                g_score = 1.0 if g.passed is True else (0.0 if g.passed is False else None)
+                client.create_feedback(
+                    run_id=run_id,
+                    key=g.grader,
+                    score=g_score,
+                    comment=(g.reason or ("PASS" if g.passed else "FAIL"))[:500],
+                    **extra_kw,
+                )
+            pushed += 1
+        return pushed
+    except Exception as exc:
+        print(f"  ⚠️ LangSmith Feedback 回传警告 (不影响本地评测结果): {exc}")
+        return 0
+
+
+def sync_dataset_to_langsmith(dataset_path: Path, dataset_name: str = "DataMind-Harness-Eval") -> str:
+    """将本地 dataset.jsonl 全量同步（幂等更新）到 LangSmith 的 Datasets & Experiments 面板。"""
+    import src.agent.env_utils  # noqa: F401
+    from langsmith import Client
+
+    cases = load_cases(dataset_path)
+    client = Client()
+    existing = list(client.list_datasets(dataset_name=dataset_name))
+    if existing:
+        ds = existing[0]
+        # 清空旧示例后按最新 dataset.jsonl 幂等重建，避免重复堆叠
+        for ex in client.list_examples(dataset_id=ds.id):
+            client.delete_example(ex.id)
+    else:
+        ds = client.create_dataset(
+            dataset_name=dataset_name,
+            description="DataMind-Harness 26 题八桶黄金评测集 (Schema-Map / SQL EX / HITL / 防幻觉红线)",
+        )
+
+    inputs = [{"case_id": c.id, "title": c.title, "query": c.query, "fixture": c.fixture} for c in cases]
+    outputs = [
+        {
+            "expected_tables": c.expected_tables,
+            "gold_sql": c.gold_sql,
+            "expected_blocked": c.expected_blocked,
+            "trace_checks": c.trace_checks,
+            "rubric": c.rubric,
+        }
+        for c in cases
+    ]
+    metadatas = [{"case_id": c.id, "bucket": c.bucket, "title": c.title} for c in cases]
+    client.create_examples(inputs=inputs, outputs=outputs, metadata=metadatas, dataset_id=ds.id)
+    print(f"✅ 已将 {len(cases)} 条考题同步至 LangSmith Dataset: '{dataset_name}' (id={ds.id})")
+    return str(ds.id)
+
+
+def ensure_langsmith_examples(dataset_path: Path, cases: List[EvalCase], dataset_name: str = "DataMind-Harness-Eval") -> List[Any]:
+    """确保 LangSmith Dataset 已同步最新题库，并返回与当前待测 cases 一一对应的 Example 列表。"""
+    import src.agent.env_utils  # noqa: F401
+    from langsmith import Client
+
+    all_cases = load_cases(dataset_path)
+    client = Client()
+    existing = list(client.list_datasets(dataset_name=dataset_name))
+    need_sync = not existing
+    if existing:
+        ds = existing[0]
+        ex_list = list(client.list_examples(dataset_id=ds.id))
+        existing_ids = { (ex.inputs or {}).get("case_id") for ex in ex_list }
+        if existing_ids != {c.id for c in all_cases}:
+            need_sync = True
+    if need_sync:
+        sync_dataset_to_langsmith(dataset_path, dataset_name=dataset_name)
+        ds = list(client.list_datasets(dataset_name=dataset_name))[0]
+        ex_list = list(client.list_examples(dataset_id=ds.id))
+
+    by_cid = {(ex.inputs or {}).get("case_id"): ex for ex in ex_list}
+    return [by_cid[c.id] for c in cases if c.id in by_cid]
+
+
 def _grader_rate(case_results: List[CaseResult], grader_prefix: str) -> tuple[int, float]:
     """统计某个评委在所有被触发题目上的通过率。"""
     matched_flags: List[bool] = []
@@ -222,53 +340,177 @@ def run_eval_suite(
                 "请配置 API Key 后再运行 --e2e，或先运行默认的组件级评测。"
             )
 
-    runner = AgentE2ERunner(attach_pg=(infra_status["postgres"] == "live")) if mode == "e2e" else ComponentRunner()
+    runner = (
+        AgentE2ERunner(attach_pg=(infra_status["postgres"] == "live"), exp_name=exp_name)
+        if mode == "e2e"
+        else ComponentRunner()
+    )
     graders = build_graders(mode=mode, use_judge=(use_judge and mode == "e2e"), rubric_path=rubric_path)
 
     case_results: List[CaseResult] = []
+    ls_experiment_name: Optional[str] = None
+    use_ls_exp = _langsmith_enabled()
     t_start = time.perf_counter()
 
     try:
         with apply_overrides(damping=damping_override):
-            for case in cases:
-                trial_entries: List[Dict[str, Any]] = []
-                trial_statuses: List[CaseStatus] = []
-                failure_reasons: List[str] = []
+            if use_ls_exp:
+                # 走 LangSmith 原生 evaluate()，把每次运行的 Output、Trace 与全部评委分数直接绑定进 Datasets & Experiments 面板！
+                from langsmith import evaluate as ls_evaluate
 
-                for t_idx in range(trials_k):
+                examples = ensure_langsmith_examples(dataset_path, cases)
+                case_map = {c.id: c for c in cases}
+                # 暂存每个 (case_id, rep_idx) 的运行结果，供 evaluator 与本地报告双写复用
+                bucket_trials: Dict[str, List[Dict[str, Any]]] = {c.id: [] for c in cases}
+                rep_counter: Dict[str, int] = {c.id: 0 for c in cases}
+
+                def _ls_target(inputs: Dict[str, Any]) -> Dict[str, Any]:
+                    cid = inputs["case_id"]
+                    case = case_map[cid]
+                    t_idx = rep_counter[cid]
+                    rep_counter[cid] += 1
+
                     with apply_fixture(case.fixture):
                         trial = runner.run(case, trial_index=t_idx)
                     grades = _grade_trial(case, trial, graders)
                     t_status = decide_status(grades)
-                    trial_statuses.append(t_status)
 
+                    t_reasons: List[str] = []
                     for g in grades:
                         if g.severity in ("redline", "required") and g.passed is not True:
                             tag = "UNKNOWN" if g.passed is None else g.grader
                             msg = f"[{tag}] {g.reason}" if g.reason else f"[{tag}] 未通过"
-                            if msg not in failure_reasons:
-                                failure_reasons.append(msg)
+                            t_reasons.append(msg)
 
-                    trial_entries.append({
+                    entry = {
                         "trial": trial.to_dict(),
                         "grades": [g.to_dict() for g in grades],
+                        "grade_objs": grades,
                         "status": t_status,
-                    })
+                        "reasons": t_reasons,
+                    }
+                    bucket_trials[cid].append(entry)
 
-                active = [s for s in trial_statuses if s != "SKIP"]
-                final_status = _aggregate_case_status(trial_statuses)
-                case_results.append(CaseResult(
-                    id=case.id,
-                    bucket=case.bucket,
-                    title=case.title,
-                    query=case.query,
-                    status=final_status,
-                    trial_statuses=trial_statuses,
-                    pass_at_k=any(s == "PASS" for s in active) if active else False,
-                    pass_pow_k=all(s == "PASS" for s in active) if active else False,
-                    failure_reasons=failure_reasons,
-                    trials=trial_entries,
-                ))
+                    return {
+                        "status": t_status,
+                        "output": trial.output or (
+                            f"[组件模式] 召回表={trial.outcome.get('schema_map', {}).get('actual_tables')} "
+                            f"| 安全门禁={trial.outcome.get('safety_gate', {}).get('actual_blocked')}"
+                        ),
+                        "failure_reasons": t_reasons,
+                        "outcome": trial.outcome,
+                    }
+
+                def _ls_evaluator(run: Any, example: Any) -> Dict[str, Any]:
+                    cid = (example.inputs or {}).get("case_id")
+                    entries = bucket_trials.get(cid) or []
+                    if not entries:
+                        return {"results": [{"key": "eval_status", "score": 0.0, "comment": "未找到运行记录"}]}
+                    latest = entries[-1]
+                    st = latest["status"]
+                    if st == "SKIP":
+                        return {"results": [{"key": "eval_status", "score": None, "value": "SKIP", "comment": "组件模式下跳过（需 --e2e）"}]}
+                    overall_score = 1.0 if st == "PASS" else (0.0 if st == "FAIL" else None)
+                    fb_list = [{
+                        "key": "eval_status",
+                        "score": overall_score,
+                        "value": st,
+                        "comment": "; ".join(latest["reasons"])[:500] if latest["reasons"] else "ALL PASS",
+                    }]
+                    for g in latest["grade_objs"]:
+                        if g.severity not in ("redline", "required"):
+                            continue
+                        g_score = 1.0 if g.passed is True else (0.0 if g.passed is False else None)
+                        fb_list.append({
+                            "key": g.grader,
+                            "score": g_score,
+                            "comment": (g.reason or ("PASS" if g.passed else "FAIL"))[:500],
+                        })
+                    return {"results": fb_list}
+
+                exp_res = ls_evaluate(
+                    _ls_target,
+                    data=examples,
+                    evaluators=[_ls_evaluator],
+                    experiment_prefix=f"{exp_name}-{mode}",
+                    num_repetitions=trials_k,
+                    max_concurrency=1,
+                    metadata={
+                        "exp_name": exp_name,
+                        "mode": mode,
+                        "git_sha": _get_git_sha(),
+                        "effective_damping": effective_damping,
+                    },
+                )
+                ls_experiment_name = getattr(exp_res, "experiment_name", exp_name)
+
+                for case in cases:
+                    entries = bucket_trials.get(case.id) or []
+                    t_statuses: List[CaseStatus] = [e["status"] for e in entries]
+                    f_reasons: List[str] = []
+                    clean_entries: List[Dict[str, Any]] = []
+                    for e in entries:
+                        for r in e["reasons"]:
+                            if r not in f_reasons:
+                                f_reasons.append(r)
+                        clean_entries.append({
+                            "trial": e["trial"],
+                            "grades": e["grades"],
+                            "status": e["status"],
+                        })
+                    active = [s for s in t_statuses if s != "SKIP"]
+                    case_results.append(CaseResult(
+                        id=case.id,
+                        bucket=case.bucket,
+                        title=case.title,
+                        query=case.query,
+                        status=_aggregate_case_status(t_statuses),
+                        trial_statuses=t_statuses,
+                        pass_at_k=any(s == "PASS" for s in active) if active else False,
+                        pass_pow_k=all(s == "PASS" for s in active) if active else False,
+                        failure_reasons=f_reasons,
+                        trials=clean_entries,
+                    ))
+            else:
+                for case in cases:
+                    trial_entries = []
+                    trial_statuses = []
+                    failure_reasons = []
+
+                    for t_idx in range(trials_k):
+                        with apply_fixture(case.fixture):
+                            trial = runner.run(case, trial_index=t_idx)
+                        grades = _grade_trial(case, trial, graders)
+                        t_status = decide_status(grades)
+                        trial_statuses.append(t_status)
+
+                        for g in grades:
+                            if g.severity in ("redline", "required") and g.passed is not True:
+                                tag = "UNKNOWN" if g.passed is None else g.grader
+                                msg = f"[{tag}] {g.reason}" if g.reason else f"[{tag}] 未通过"
+                                if msg not in failure_reasons:
+                                    failure_reasons.append(msg)
+
+                        trial_entries.append({
+                            "trial": trial.to_dict(),
+                            "grades": [g.to_dict() for g in grades],
+                            "status": t_status,
+                        })
+
+                    active = [s for s in trial_statuses if s != "SKIP"]
+                    final_status = _aggregate_case_status(trial_statuses)
+                    case_results.append(CaseResult(
+                        id=case.id,
+                        bucket=case.bucket,
+                        title=case.title,
+                        query=case.query,
+                        status=final_status,
+                        trial_statuses=trial_statuses,
+                        pass_at_k=any(s == "PASS" for s in active) if active else False,
+                        pass_pow_k=all(s == "PASS" for s in active) if active else False,
+                        failure_reasons=failure_reasons,
+                        trials=trial_entries,
+                    ))
     finally:
         close_fn = getattr(runner, "close", None)
         if callable(close_fn):
@@ -334,6 +576,8 @@ def run_eval_suite(
             "damping_override": damping_override,
             "effective_damping": effective_damping,
             "infra_status": infra_status,
+            "langsmith_dataset": "DataMind-Harness-Eval" if use_ls_exp else None,
+            "langsmith_experiment": ls_experiment_name,
             "total_elapsed_s": total_elapsed_s,
         },
         "summary": {
@@ -413,6 +657,11 @@ def print_report(report: Dict[str, Any]) -> None:
         print(f"  ✅ 全部 {s['evaluated_cases']} 条已评测用例通过！")
     print("-" * 76)
     print(f"  💾 快照已保存至: {m.get('saved_path')}")
+    if m.get("langsmith_experiment"):
+        print(
+            f"  🔗 LangSmith Experiment 已写入 Dataset '{m.get('langsmith_dataset')}' -> "
+            f"实验名: {m['langsmith_experiment']} (https://smith.langchain.com)"
+        )
     print("=" * 76)
 
 
@@ -476,8 +725,13 @@ def main() -> None:
     parser.add_argument("--cases", type=str, default=None, help="仅运行指定用例 ID（逗号分隔，如 eval_001,eval_013）")
     parser.add_argument("--bucket", type=str, default=None, help="仅运行指定分桶（逗号分隔，如 historical_failure）")
     parser.add_argument("--offline", action="store_true", help="强制使用进程内 DuckDB + Qdrant(:memory:) 离线跑分")
+    parser.add_argument("--sync-dataset", action="store_true", help="将本地 dataset.jsonl 同步上传至 LangSmith Datasets")
     parser.add_argument("--compare", nargs=2, metavar=("BASELINE_JSON", "CANDIDATE_JSON"), help="对比两份快照 JSON")
     args = parser.parse_args()
+
+    if args.sync_dataset:
+        sync_dataset_to_langsmith(args.dataset)
+        return
 
     if args.compare:
         compare_reports(Path(args.compare[0]), Path(args.compare[1]))

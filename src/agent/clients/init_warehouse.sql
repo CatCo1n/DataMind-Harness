@@ -214,3 +214,270 @@ INSERT INTO fact_quality_claims (claim_id, ord_ref_no, vendor_code, claim_region
 ON CONFLICT (claim_id) DO NOTHING;
 
 COMMIT;
+
+-- ============================================================================
+-- 扩展企业全域业务数仓表 (第 9 ~ 18 张表：仓储物流、采购应付、营销促销、应收开票、售后工单、IoT设备遥测孤岛表)
+-- ============================================================================
+
+BEGIN;
+
+-- 9. 物理仓库与分拨中心维度表
+CREATE TABLE IF NOT EXISTS dim_warehouses (
+    warehouse_id     BIGINT PRIMARY KEY,
+    warehouse_code   VARCHAR(32) NOT NULL,
+    warehouse_name   VARCHAR(128) NOT NULL,
+    warehouse_region VARCHAR(32),
+    capacity_sqm     INT,
+    tier_level       VARCHAR(16)
+);
+COMMENT ON TABLE dim_warehouses IS '物理仓库与区域分拨中心维度表（库容面积、分拨等级、所属大区）';
+COMMENT ON COLUMN dim_warehouses.warehouse_id IS '仓库唯一主键';
+COMMENT ON COLUMN dim_warehouses.warehouse_code IS '仓库编码';
+COMMENT ON COLUMN dim_warehouses.warehouse_name IS '仓库与分拨中心名称';
+COMMENT ON COLUMN dim_warehouses.warehouse_region IS '仓库所在大区';
+COMMENT ON COLUMN dim_warehouses.capacity_sqm IS '库房仓储面积(平方米)';
+COMMENT ON COLUMN dim_warehouses.tier_level IS '分拨中心层级(RDC区域总仓/FDC前置仓)';
+
+-- 10. 物流承运商维度表
+CREATE TABLE IF NOT EXISTS dim_carriers (
+    carrier_id     BIGINT PRIMARY KEY,
+    carrier_name   VARCHAR(128) NOT NULL,
+    transport_mode VARCHAR(32),
+    on_time_rate   NUMERIC(5,2),
+    carrier_status VARCHAR(16)
+);
+COMMENT ON TABLE dim_carriers IS '第三方物流承运商维度表（运输方式、准时送达率、合作状态）';
+COMMENT ON COLUMN dim_carriers.carrier_id IS '承运商唯一主键';
+COMMENT ON COLUMN dim_carriers.carrier_name IS '物流承运商名称';
+COMMENT ON COLUMN dim_carriers.transport_mode IS '运输方式(干线整车/零担快运/航空特快)';
+COMMENT ON COLUMN dim_carriers.on_time_rate IS '历史准时妥投率(%)';
+COMMENT ON COLUMN dim_carriers.carrier_status IS '合作状态(active/suspended)';
+
+-- 11. 物流发运与履约事实表
+CREATE TABLE IF NOT EXISTS fact_shipments (
+    shipment_id     BIGINT PRIMARY KEY,
+    order_id        BIGINT REFERENCES fact_orders(order_id),
+    warehouse_id    BIGINT REFERENCES dim_warehouses(warehouse_id),
+    carrier_id      BIGINT REFERENCES dim_carriers(carrier_id),
+    ship_date       DATE,
+    delivery_days   INT,
+    actual_freight  NUMERIC(12,2),
+    shipment_status VARCHAR(32)
+);
+COMMENT ON TABLE fact_shipments IS '物流发运与妥投履约事实表（发货仓库、承运商、运输时效天数、实际运费、延误状态）';
+COMMENT ON COLUMN fact_shipments.shipment_id IS '运单唯一主键';
+COMMENT ON COLUMN fact_shipments.order_id IS '关联销售订单ID';
+COMMENT ON COLUMN fact_shipments.warehouse_id IS '发货仓库ID';
+COMMENT ON COLUMN fact_shipments.carrier_id IS '承运商ID';
+COMMENT ON COLUMN fact_shipments.ship_date IS '出库发运日期';
+COMMENT ON COLUMN fact_shipments.delivery_days IS '实际在途妥投天数';
+COMMENT ON COLUMN fact_shipments.actual_freight IS '结算实际物流干线费';
+COMMENT ON COLUMN fact_shipments.shipment_status IS '履约状态(delivered/in_transit/delayed)';
+
+-- 12. 供应链采购补货单事实表
+CREATE TABLE IF NOT EXISTS fact_purchase_orders (
+    po_id        BIGINT PRIMARY KEY,
+    po_no        VARCHAR(64) NOT NULL,
+    supplier_id  BIGINT REFERENCES dim_suppliers(supplier_id),
+    product_id   BIGINT REFERENCES dim_products(product_id),
+    warehouse_id BIGINT REFERENCES dim_warehouses(warehouse_id),
+    po_date      DATE,
+    ordered_qty  INT,
+    po_amount    NUMERIC(14,2),
+    po_status    VARCHAR(32)
+);
+COMMENT ON TABLE fact_purchase_orders IS '供应链采购补货单事实表（向供应商下达的零部件补货数量、采购合同额、入库状态）';
+COMMENT ON COLUMN fact_purchase_orders.po_id IS '采购单主键';
+COMMENT ON COLUMN fact_purchase_orders.po_no IS '采购合同编号';
+COMMENT ON COLUMN fact_purchase_orders.supplier_id IS '供货供应商ID';
+COMMENT ON COLUMN fact_purchase_orders.product_id IS '采购商品零部件ID';
+COMMENT ON COLUMN fact_purchase_orders.warehouse_id IS '收货目标仓库ID';
+COMMENT ON COLUMN fact_purchase_orders.po_date IS '采购下单日期';
+COMMENT ON COLUMN fact_purchase_orders.ordered_qty IS '采购补货数量';
+COMMENT ON COLUMN fact_purchase_orders.po_amount IS '采购总金额';
+COMMENT ON COLUMN fact_purchase_orders.po_status IS '采购单状态(received/in_production/cancelled)';
+
+-- 13. 财务应付供应商结算单事实表
+CREATE TABLE IF NOT EXISTS fact_ap_settlements (
+    settlement_id    BIGINT PRIMARY KEY,
+    po_id            BIGINT REFERENCES fact_purchase_orders(po_id),
+    supplier_id      BIGINT REFERENCES dim_suppliers(supplier_id),
+    settle_date      DATE,
+    settled_amount   NUMERIC(14,2),
+    deduction_amount NUMERIC(14,2),
+    settle_status    VARCHAR(32)
+);
+COMMENT ON TABLE fact_ap_settlements IS '财务应付账款(AP)供应商货款结算事实表（实付货款、质检扣款抵扣、结算审核状态）';
+COMMENT ON COLUMN fact_ap_settlements.settlement_id IS '应付结算单主键';
+COMMENT ON COLUMN fact_ap_settlements.po_id IS '关联采购单ID';
+COMMENT ON COLUMN fact_ap_settlements.supplier_id IS '收款供应商ID';
+COMMENT ON COLUMN fact_ap_settlements.settle_date IS '财务结算日期';
+COMMENT ON COLUMN fact_ap_settlements.settled_amount IS '实际打款结算金额';
+COMMENT ON COLUMN fact_ap_settlements.deduction_amount IS '账期质检扣减抵扣额';
+COMMENT ON COLUMN fact_ap_settlements.settle_status IS '结算状态(completed/pending_audit)';
+
+-- 14. 营销促销活动维度表
+CREATE TABLE IF NOT EXISTS dim_campaigns (
+    campaign_id   BIGINT PRIMARY KEY,
+    campaign_name VARCHAR(128) NOT NULL,
+    channel       VARCHAR(64),
+    budget_amount NUMERIC(14,2),
+    start_date    DATE,
+    end_date      DATE
+);
+COMMENT ON TABLE dim_campaigns IS '市场营销与大客户促销活动维度表（投放渠道、活动预算、起止周期）';
+COMMENT ON COLUMN dim_campaigns.campaign_id IS '营销活动主键';
+COMMENT ON COLUMN dim_campaigns.campaign_name IS '营销活动名称';
+COMMENT ON COLUMN dim_campaigns.channel IS '获客投放渠道(工业工博会/老客复购激励/大客户直拓)';
+COMMENT ON COLUMN dim_campaigns.budget_amount IS '活动总预算金额';
+COMMENT ON COLUMN dim_campaigns.start_date IS '活动开始日期';
+COMMENT ON COLUMN dim_campaigns.end_date IS '活动结束日期';
+
+-- 15. 订单营销归因与优惠补贴核销事实表
+CREATE TABLE IF NOT EXISTS fact_order_promotions (
+    promo_id       BIGINT PRIMARY KEY,
+    order_id       BIGINT REFERENCES fact_orders(order_id),
+    campaign_id    BIGINT REFERENCES dim_campaigns(campaign_id),
+    coupon_code    VARCHAR(64),
+    subsidy_amount NUMERIC(12,2)
+);
+COMMENT ON TABLE fact_order_promotions IS '订单营销活动归因与优惠券补贴核销事实表';
+COMMENT ON COLUMN fact_order_promotions.promo_id IS '核销记录主键';
+COMMENT ON COLUMN fact_order_promotions.order_id IS '关联订单ID';
+COMMENT ON COLUMN fact_order_promotions.campaign_id IS '归因营销活动ID';
+COMMENT ON COLUMN fact_order_promotions.coupon_code IS '核销优惠券批次码';
+COMMENT ON COLUMN fact_order_promotions.subsidy_amount IS '活动立减补贴金额';
+
+-- 16. 财务应收账款与开票回款事实表
+CREATE TABLE IF NOT EXISTS fact_ar_invoices (
+    invoice_id     BIGINT PRIMARY KEY,
+    invoice_no     VARCHAR(64) NOT NULL,
+    order_id       BIGINT REFERENCES fact_orders(order_id),
+    customer_id    BIGINT REFERENCES dim_customers(customer_id),
+    billing_date   DATE,
+    billed_amount  NUMERIC(14,2),
+    paid_amount    NUMERIC(14,2),
+    invoice_status VARCHAR(32)
+);
+COMMENT ON TABLE fact_ar_invoices IS '财务应收账款(AR)增值税开票与客户回款账期事实表（开票额、已回款额、逾期欠款状态）';
+COMMENT ON COLUMN fact_ar_invoices.invoice_id IS '发票唯一主键';
+COMMENT ON COLUMN fact_ar_invoices.invoice_no IS '增值税发票号码';
+COMMENT ON COLUMN fact_ar_invoices.order_id IS '关联订单ID';
+COMMENT ON COLUMN fact_ar_invoices.customer_id IS '开票客户ID';
+COMMENT ON COLUMN fact_ar_invoices.billing_date IS '开票日期';
+COMMENT ON COLUMN fact_ar_invoices.billed_amount IS '发票应收含税总额';
+COMMENT ON COLUMN fact_ar_invoices.paid_amount IS '客户已回款实收金额';
+COMMENT ON COLUMN fact_ar_invoices.invoice_status IS '回款状态(paid/overdue/partial)';
+
+-- 17. 售后维保工单与现场派工事实表
+CREATE TABLE IF NOT EXISTS fact_service_tickets (
+    ticket_id     BIGINT PRIMARY KEY,
+    return_id     BIGINT REFERENCES fact_returns(return_id),
+    customer_id   BIGINT REFERENCES dim_customers(customer_id),
+    severity      VARCHAR(16),
+    sla_hours     INT,
+    repair_cost   NUMERIC(12,2),
+    ticket_status VARCHAR(32)
+);
+COMMENT ON TABLE fact_service_tickets IS '售后技术支持工单与现场工程师派工维保事实表（故障等级、SLA响应时长、现场维修工时费）';
+COMMENT ON COLUMN fact_service_tickets.ticket_id IS '售后工单主键';
+COMMENT ON COLUMN fact_service_tickets.return_id IS '关联退货返修单ID';
+COMMENT ON COLUMN fact_service_tickets.customer_id IS '报修客户ID';
+COMMENT ON COLUMN fact_service_tickets.severity IS '故障严重等级(P1/P2/P3)';
+COMMENT ON COLUMN fact_service_tickets.sla_hours IS 'SLA闭环耗时(小时)';
+COMMENT ON COLUMN fact_service_tickets.repair_cost IS '现场人工与备件维保费用';
+COMMENT ON COLUMN fact_service_tickets.ticket_status IS '工单状态(closed/open)';
+
+-- 18. 工业设备IoT运行遥测告警孤岛表（第 2 张无物理外键、异名字段孤岛表：part_ref_id / client_code）
+CREATE TABLE IF NOT EXISTS fact_equipment_telemetry (
+    telemetry_id    BIGINT PRIMARY KEY,
+    part_ref_id     BIGINT,
+    client_code     BIGINT,
+    alarm_type      VARCHAR(64),
+    peak_temp_c     NUMERIC(6,2),
+    vibration_mm_s  NUMERIC(6,2),
+    alarm_date      DATE
+);
+COMMENT ON TABLE fact_equipment_telemetry IS '工业设备IoT传感器遥测异常告警孤岛表（无物理外键，异名字段 part_ref_id / client_code，记录过热与振动异常）';
+COMMENT ON COLUMN fact_equipment_telemetry.telemetry_id IS '遥测告警流水主键';
+COMMENT ON COLUMN fact_equipment_telemetry.part_ref_id IS '异名关联零部件编号（对应 dim_products.product_id，未建物理外键）';
+COMMENT ON COLUMN fact_equipment_telemetry.client_code IS '异名关联部署客户编码（对应 dim_customers.customer_id，未建物理外键）';
+COMMENT ON COLUMN fact_equipment_telemetry.alarm_type IS '传感器告警类型(过热预警/高频谐振/油压跌落)';
+COMMENT ON COLUMN fact_equipment_telemetry.peak_temp_c IS '峰值工作温度(摄氏度)';
+COMMENT ON COLUMN fact_equipment_telemetry.vibration_mm_s IS '振动速度有效值(mm/s)';
+COMMENT ON COLUMN fact_equipment_telemetry.alarm_date IS '告警触发日期';
+
+-- ============================================================================
+-- 幂等灌入第 9 ~ 18 张表测试数据
+-- ============================================================================
+
+INSERT INTO dim_warehouses (warehouse_id, warehouse_code, warehouse_name, warehouse_region, capacity_sqm, tier_level) VALUES
+    (401, 'WH-SH-RDC', '上海嘉定智能总仓',   '华东', 28000, 'RDC'),
+    (402, 'WH-SZ-RDC', '深圳宝安华南分拨仓', '华南', 16000, 'RDC'),
+    (403, 'WH-TJ-FDC', '天津武清华北前置仓', '华北',  9500, 'FDC')
+ON CONFLICT (warehouse_id) DO NOTHING;
+
+INSERT INTO dim_carriers (carrier_id, carrier_name, transport_mode, on_time_rate, carrier_status) VALUES
+    (601, '顺丰快运工业专线', '航空特快', 98.20, 'active'),
+    (602, '德邦重货干线物流', '干线整车', 93.50, 'active'),
+    (603, '安能零担货运',     '零担快运', 84.10, 'active')
+ON CONFLICT (carrier_id) DO NOTHING;
+
+INSERT INTO fact_shipments (shipment_id, order_id, warehouse_id, carrier_id, ship_date, delivery_days, actual_freight, shipment_status) VALUES
+    (11001, 1001, 401, 601, '2026-10-06', 2, 1180.00, 'delivered'),
+    (11002, 1002, 401, 602, '2026-10-13', 3,  880.00, 'delivered'),
+    (11003, 1003, 402, 602, '2026-10-19', 3, 1460.00, 'delivered'),
+    (11004, 1004, 401, 603, '2026-11-04', 7, 3650.00, 'delayed'),
+    (11005, 1005, 401, 603, '2026-11-10', 6, 2820.00, 'delayed'),
+    (11006, 1006, 403, 602, '2026-11-16', 4, 1050.00, 'in_transit')
+ON CONFLICT (shipment_id) DO NOTHING;
+
+INSERT INTO fact_purchase_orders (po_id, po_no, supplier_id, product_id, warehouse_id, po_date, ordered_qty, po_amount, po_status) VALUES
+    (12001, 'PO-202609-01', 201, 301, 401, '2026-09-20', 600,  72000.00, 'received'),
+    (12002, 'PO-202609-02', 202, 302, 401, '2026-09-25', 250, 112500.00, 'received'),
+    (12003, 'PO-202610-01', 203, 303, 402, '2026-10-08', 200, 136000.00, 'received'),
+    (12004, 'PO-202611-01', 204, 304, 403, '2026-11-02', 100,  89000.00, 'in_production')
+ON CONFLICT (po_id) DO NOTHING;
+
+INSERT INTO fact_ap_settlements (settlement_id, po_id, supplier_id, settle_date, settled_amount, deduction_amount, settle_status) VALUES
+    (13001, 12001, 201, '2026-10-25',  72000.00,     0.00, 'completed'),
+    (13002, 12002, 202, '2026-10-30', 112500.00,     0.00, 'completed'),
+    (13003, 12003, 203, '2026-11-18', 113500.00, 22500.00, 'pending_audit')
+ON CONFLICT (settlement_id) DO NOTHING;
+
+INSERT INTO dim_campaigns (campaign_id, campaign_name, channel, budget_amount, start_date, end_date) VALUES
+    (1401, '秋季工博会精密制造专场', '工业工博会',   50000.00, '2026-10-01', '2026-10-31'),
+    (1402, 'Q4战略大客户年度框采激励', '大客户直拓', 80000.00, '2026-11-01', '2026-11-30'),
+    (1403, '华东老客户备件复购补贴',   '老客复购激励', 30000.00, '2026-10-15', '2026-11-30')
+ON CONFLICT (campaign_id) DO NOTHING;
+
+INSERT INTO fact_order_promotions (promo_id, order_id, campaign_id, coupon_code, subsidy_amount) VALUES
+    (15001, 1001, 1401, 'CIIF-2000', 2000.00),
+    (15002, 1002, 1403, 'REP-1500',  1500.00),
+    (15003, 1003, 1401, 'CIIF-3000', 3000.00),
+    (15004, 1004, 1402, 'KA-4500',   4500.00),
+    (15005, 1005, 1403, 'REP-3200',  3200.00)
+ON CONFLICT (promo_id) DO NOTHING;
+
+INSERT INTO fact_ar_invoices (invoice_id, invoice_no, order_id, customer_id, billing_date, billed_amount, paid_amount, invoice_status) VALUES
+    (16001, 'INV-202610-001', 1001, 101, '2026-10-06', 67200.00, 67200.00, 'paid'),
+    (16002, 'INV-202610-002', 1002, 102, '2026-10-13', 53400.00, 53400.00, 'paid'),
+    (16003, 'INV-202610-003', 1003, 103, '2026-10-19', 90500.00, 90500.00, 'paid'),
+    (16004, 'INV-202611-001', 1004, 101, '2026-11-04', 70300.00, 35000.00, 'partial'),
+    (16005, 'INV-202611-002', 1005, 104, '2026-11-10', 61700.00,     0.00, 'overdue')
+ON CONFLICT (invoice_id) DO NOTHING;
+
+INSERT INTO fact_service_tickets (ticket_id, return_id, customer_id, severity, sla_hours, repair_cost, ticket_status) VALUES
+    (17001, 9001, 101, 'P2', 18, 1200.00, 'closed'),
+    (17002, 9002, 101, 'P1', 42, 4600.00, 'open'),
+    (17003, 9003, 104, 'P1', 36, 3800.00, 'closed')
+ON CONFLICT (ticket_id) DO NOTHING;
+
+INSERT INTO fact_equipment_telemetry (telemetry_id, part_ref_id, client_code, alarm_type, peak_temp_c, vibration_mm_s, alarm_date) VALUES
+    (18001, 303, 101, '过热预警', 96.50, 3.20, '2026-10-18'),
+    (18002, 303, 101, '过热预警', 102.80, 4.10, '2026-11-08'),
+    (18003, 304, 104, '油压跌落', 78.40, 7.85, '2026-11-12'),
+    (18004, 301, 103, '高频谐振', 65.20, 6.40, '2026-11-15')
+ON CONFLICT (telemetry_id) DO NOTHING;
+
+COMMIT;

@@ -3,35 +3,10 @@ DataMind-Harness 全局配置模块
 LLM、MongoDB (Store/Checkpointer)、PostgreSQL (业务数仓)、Redis (缓存与异步队列)、DuckDB (OLAP) 与 Docker 沙箱参数
 """
 import os
-import urllib.parse
-import urllib.request
 from langchain_deepseek import ChatDeepSeek
-from .env_utils import get_env, get_env_int
+from .env_utils import get_env, get_env_int, sync_windows_proxy_and_lan_bypass
 
-
-def _sync_windows_proxy_and_lan_bypass() -> None:
-    """Windows 下自动桥接系统代理供 httpx/OpenAI 访问海外模型（如 Gemini），同时将内网数仓/向量库加入 NO_PROXY 直连。"""
-    win_proxies = urllib.request.getproxies()
-    if not os.environ.get("HTTPS_PROXY") and win_proxies.get("https"):
-        os.environ["HTTPS_PROXY"] = win_proxies["https"]
-    if not os.environ.get("HTTP_PROXY") and win_proxies.get("http"):
-        os.environ["HTTP_PROXY"] = win_proxies["http"]
-
-    no_proxy = [x.strip() for x in os.environ.get("NO_PROXY", "").split(",") if x.strip()]
-    for host in ("localhost", "127.0.0.1"):
-        if host not in no_proxy:
-            no_proxy.append(host)
-    for env_key in ("POSTGRES_URI", "QDRANT_URL", "REDIS_URL", "MONGODB_URI", "MCP_SERVER_URL"):
-        raw_url = os.environ.get(env_key, "").strip()
-        if raw_url:
-            parsed_host = urllib.parse.urlparse(raw_url).hostname
-            if parsed_host and parsed_host not in no_proxy:
-                no_proxy.append(parsed_host)
-    os.environ["NO_PROXY"] = ",".join(no_proxy)
-    os.environ["no_proxy"] = os.environ["NO_PROXY"]
-
-
-_sync_windows_proxy_and_lan_bypass()
+sync_windows_proxy_and_lan_bypass()
 
 # ============ LLM 配置 ============
 # LLM_PROVIDER: "deepseek"（默认纯文本思考模型）或 "openai"（任意 OpenAI 兼容多模态模型，如 gpt-4o / qwen-vl-max / gemini-2.5-pro）
