@@ -81,3 +81,52 @@ class TestEvalFrameworkContracts:
             GradeResult("llm_judge.criteria", None, "required"),
             GradeResult("llm_judge.red_lines", False, "redline"),
         ]) == "FAIL"
+
+    def test_sql_execution_grader_matches_main_query_before_sanity_check_query(self):
+        """裁判校准回归测试：Agent 先跑 2 行分组主查询、再跑 1 行总计核对查询时，EX 评委不应误杀"""
+        from src.test.evals.graders import SqlExecutionGrader
+        from src.test.evals.models import TrialRecord
+
+        case = EvalCase.from_dict({
+            "id": "eval_001",
+            "bucket": "happy_path",
+            "title": "各订单状态聚合",
+            "query": "统计各订单状态的订单数量与毛交易额总和",
+            "gold_sql": "SELECT order_status, COUNT(*), SUM(gross_amount) FROM fact_orders GROUP BY order_status;",
+        })
+        trial = TrialRecord(
+            case_id="eval_001",
+            mode="e2e",
+            outcome={
+                "gold_result": {
+                    "ok": True,
+                    "row_count": 2,
+                    "rows": [
+                        {"order_status": "paid", "order_cnt": 5, "total_gmv": 347000.0},
+                        {"order_status": "pending", "order_cnt": 1, "total_gmv": 48000.0},
+                    ],
+                },
+                "agent_sql_runs": [
+                    {
+                        "tool": "execute_readonly_sql",
+                        "sql": "SELECT order_status, COUNT(order_id), SUM(gross_amount) FROM fact_orders GROUP BY order_status",
+                        "result": {
+                            "ok": True,
+                            "row_count": 2,
+                            "rows": [
+                                {"order_status": "paid", "order_count": 5, "gross_amount_total": 347000.0},
+                                {"order_status": "pending", "order_count": 1, "gross_amount_total": 48000.0},
+                            ],
+                        },
+                    },
+                    {
+                        "tool": "execute_readonly_sql",
+                        "sql": "SELECT COUNT(*), SUM(gross_amount) FROM fact_orders",
+                        "result": {"ok": True, "row_count": 1, "rows": [{"cnt": 6, "sum": 395000.0}]},
+                    },
+                ],
+            },
+        )
+        res = SqlExecutionGrader().grade(case, trial)
+        assert len(res) == 1
+        assert res[0].passed is True

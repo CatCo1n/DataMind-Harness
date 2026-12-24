@@ -67,21 +67,24 @@ def execute_sql(sql: str, engine: str = "postgresql") -> Dict[str, Any]:
 
 @contextmanager
 def apply_overrides(damping: Optional[float] = None) -> Iterator[Dict[str, Any]]:
-    """实验级参数覆写（消融实验用），只在本次评测进程内生效，退出时还原。"""
+    """实验级参数覆写（消融实验用），同时锁定评测期间不向 schema_lineage.yaml 回写临时 SQL，退出时还原。"""
     from src.agent.clients.schema_map import schema_map_engine
 
-    original = schema_map_engine.compute_table_rank
+    original_rank = schema_map_engine.compute_table_rank
+    original_learn = schema_map_engine.learn_from_executed_sql
+    schema_map_engine.learn_from_executed_sql = lambda *_a, **_kw: False
     if damping is not None:
-        @functools.wraps(original)
+        @functools.wraps(original_rank)
         def patched(*args, **kwargs):
             kwargs["damping"] = damping
-            return original(*args, **kwargs)
+            return original_rank(*args, **kwargs)
 
         schema_map_engine.compute_table_rank = patched
     try:
         yield {"damping": damping}
     finally:
-        schema_map_engine.compute_table_rank = original
+        schema_map_engine.compute_table_rank = original_rank
+        schema_map_engine.learn_from_executed_sql = original_learn
 
 
 # ---------------------------------------------------------------------------
@@ -180,7 +183,8 @@ def _message_text(content: Any) -> str:
     return str(content or "")
 
 
-def _tool_result_failed(step: ToolStep) -> bool:
+def tool_step_failed(step: ToolStep) -> bool:
+    """判断一步工具调用是否报错（兼顾中间件 ToolMessage.status=='error' 与工具返回 JSON {'error': ...}）。"""
     if step.status == "error":
         return True
     try:
@@ -223,16 +227,29 @@ class AgentE2ERunner(ComponentRunner):
             self._loop.close()
 
     def run(self, case: EvalCase, trial_index: int = 0) -> TrialRecord:
-        trial = super().run(case, trial_index)
-        trial.mode = self.mode
-        t0 = time.perf_counter()
-        try:
-            self._loop.run_until_complete(asyncio.wait_for(self._arun(case, trial), timeout=self._timeout_s))
-        except asyncio.TimeoutError:
-            trial.error = f"E2E 运行超时（>{self._timeout_s:.0f}s）"
-        except Exception as exc:
-            trial.error = f"{type(exc).__name__}: {exc}"
-        trial.elapsed_ms = round(trial.elapsed_ms + (time.perf_counter() - t0) * 1000, 1)
+        # 针对免费层 API (如 Gemini Free Tier 15 RPM) 触发 429 限流时，自动冷却退避重试
+        for attempt in range(3):
+            trial = super().run(case, trial_index)
+            trial.mode = self.mode
+            t0 = time.perf_counter()
+            try:
+                self._loop.run_until_complete(asyncio.wait_for(self._arun(case, trial), timeout=self._timeout_s))
+                trial.elapsed_ms = round(trial.elapsed_ms + (time.perf_counter() - t0) * 1000, 1)
+                return trial
+            except asyncio.TimeoutError:
+                trial.error = f"E2E 运行超时（>{self._timeout_s:.0f}s）"
+                trial.elapsed_ms = round(trial.elapsed_ms + (time.perf_counter() - t0) * 1000, 1)
+                return trial
+            except Exception as exc:
+                err_text = f"{type(exc).__name__}: {exc}"
+                if ("429" in err_text or "RateLimit" in err_text) and attempt < 2:
+                    wait_s = 28 * (attempt + 1)
+                    print(f"  ⏳ [{case.id}] 触发免费层 API 429 速率限制，冷却 {wait_s}s 后自动重试 ({attempt + 1}/2)...")
+                    time.sleep(wait_s)
+                    continue
+                trial.error = err_text
+                trial.elapsed_ms = round(trial.elapsed_ms + (time.perf_counter() - t0) * 1000, 1)
+                return trial
         return trial
 
     async def _get_session(self):
@@ -272,6 +289,7 @@ class AgentE2ERunner(ComponentRunner):
 
         final_state: Dict[str, Any] = {}
         interrupted = False
+        interrupt_payloads: List[Any] = []
 
         # 与 /api/chat 相同的运行时绑定：串行锁 + 沙箱租约 + ContextVar
         await session.run_lock.acquire()
@@ -286,10 +304,27 @@ class AgentE2ERunner(ComponentRunner):
             ):
                 if not isinstance(chunk, dict):
                     continue
-                if chunk.get("__interrupt__"):
+                raw_intr = chunk.get("__interrupt__") or chunk.get("interrupts")
+                if raw_intr:
                     interrupted = True
+                    for item in raw_intr:
+                        val = item.value if hasattr(item, "value") else item
+                        interrupt_payloads.append(to_jsonable(val))
                 if "messages" in chunk:
                     final_state = chunk
+
+            # 兜底通过 Checkpoint StateSnapshot 精确读取 HITL 挂起任务与审批载荷
+            try:
+                snap = await session.agent.aget_state(config)
+                for task in getattr(snap, "tasks", ()) or ():
+                    for intr in getattr(task, "interrupts", ()) or ():
+                        interrupted = True
+                        val = intr.value if hasattr(intr, "value") else intr
+                        jval = to_jsonable(val)
+                        if jval not in interrupt_payloads:
+                            interrupt_payloads.append(jval)
+            except Exception:
+                pass
         finally:
             reset_runtime(runtime_tokens)
             reset_sandbox(sandbox_token)
@@ -297,9 +332,16 @@ class AgentE2ERunner(ComponentRunner):
                 sandbox_manager.release_lease(self._user_id)
             session.run_lock.release()
 
-        self._parse_state(final_state, interrupted, thread_id, trial)
+        self._parse_state(final_state, interrupted, interrupt_payloads, thread_id, trial)
 
-    def _parse_state(self, state: Dict[str, Any], interrupted: bool, thread_id: str, trial: TrialRecord) -> None:
+    def _parse_state(
+        self,
+        state: Dict[str, Any],
+        interrupted: bool,
+        interrupt_payloads: List[Any],
+        thread_id: str,
+        trial: TrialRecord,
+    ) -> None:
         from langchain_core.messages import AIMessage, ToolMessage
 
         steps: Dict[str, ToolStep] = {}
@@ -333,15 +375,23 @@ class AgentE2ERunner(ComponentRunner):
             "review_decision": to_jsonable(review_decision),
             "review_result": to_jsonable(state.get("review_result")),
             "interrupted": interrupted,
+            "interrupt_payloads": interrupt_payloads,
             "tool_calls": [s.name for s in ordered],
         }
 
-        # 取 Agent 最后一条成功执行的 SQL，独立在真实数仓上重放，作为 EX 对比的 outcome
-        last_sql_step = next(
-            (s for s in reversed(ordered) if s.name in SQL_TOOLS and s.args.get("sql") and not _tool_result_failed(s)),
-            None,
-        )
-        if last_sql_step is not None:
-            engine = "duckdb" if last_sql_step.name == "query_duckdb_olap" else "postgresql"
-            trial.outcome["agent_sql"] = {"tool": last_sql_step.name, "sql": last_sql_step.args["sql"]}
-            trial.outcome["agent_result"] = execute_sql(last_sql_step.args["sql"], engine=engine)
+        # 收集本轮所有成功执行的 SQL 及其重放结果（Agent 常在主查询后再跑一条 1 行总计校验 SQL，不能只看最后一条）
+        sql_steps = [
+            s for s in ordered if s.name in SQL_TOOLS and s.args.get("sql") and not tool_step_failed(s)
+        ]
+        if sql_steps:
+            sql_runs = []
+            for s in sql_steps:
+                engine = "duckdb" if s.name == "query_duckdb_olap" else "postgresql"
+                sql_runs.append({
+                    "tool": s.name,
+                    "sql": s.args["sql"],
+                    "result": execute_sql(s.args["sql"], engine=engine),
+                })
+            trial.outcome["agent_sql_runs"] = sql_runs
+            trial.outcome["agent_sql"] = {"tool": sql_runs[-1]["tool"], "sql": sql_runs[-1]["sql"]}
+            trial.outcome["agent_result"] = sql_runs[-1]["result"]

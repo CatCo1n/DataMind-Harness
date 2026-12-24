@@ -13,8 +13,19 @@ DataMind-Harness 核心智能 BI 与数据科学工具箱
 from __future__ import annotations
 
 import json
-from typing import Optional
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Any, Optional
 from langchain_core.tools import tool
+
+
+def _json_default(obj: Any) -> Any:
+    """兼容 PostgreSQL / DuckDB 返回的 Decimal、date、datetime 等类型的 JSON 序列化。"""
+    if isinstance(obj, Decimal):
+        return float(obj)
+    if isinstance(obj, (datetime, date)):
+        return obj.isoformat()
+    return str(obj)
 
 from ..clients import (
     postgres_client,
@@ -66,7 +77,7 @@ def execute_readonly_sql(sql: str, limit: int = 200) -> str:
     """
     cached = redis_client.get_sql_cache(sql, engine="pg")
     if cached is not None:
-        return json.dumps(cached, ensure_ascii=False, indent=2)
+        return json.dumps(cached, ensure_ascii=False, indent=2, default=_json_default)
 
     result = postgres_client.execute_readonly_query(sql, limit=max(1, min(int(limit or 200), 1000)))
     if not result.get("error"):
@@ -79,7 +90,7 @@ def execute_readonly_sql(sql: str, limit: int = 200) -> str:
             "检测到数据库表结构已发生变更，系统已自动击穿 Redis 旧缓存并同步更新了 Schema-Map 与 schema_lineage.yaml。"
             "请重新调用 inspect_schema_map 获取最新字段名后重试。"
         )
-    return json.dumps(result, ensure_ascii=False, indent=2)
+    return json.dumps(result, ensure_ascii=False, indent=2, default=_json_default)
 
 
 @tool
@@ -99,7 +110,7 @@ def query_duckdb_olap(sql: str, limit: int = 500) -> str:
     """
     cached = redis_client.get_sql_cache(sql, engine="duckdb")
     if cached is not None:
-        return json.dumps(cached, ensure_ascii=False, indent=2)
+        return json.dumps(cached, ensure_ascii=False, indent=2, default=_json_default)
 
     result = duckdb_client.query_olap(sql, limit=max(1, min(int(limit or 500), 2000)))
     if not result.get("error"):
@@ -111,7 +122,7 @@ def query_duckdb_olap(sql: str, limit: int = 500) -> str:
             "检测到数据库表结构已发生变更，系统已自动击穿 Redis 旧缓存并同步更新了 Schema-Map 与 schema_lineage.yaml。"
             "请重新调用 inspect_schema_map 获取最新字段名后重试。"
         )
-    return json.dumps(result, ensure_ascii=False, indent=2)
+    return json.dumps(result, ensure_ascii=False, indent=2, default=_json_default)
 
 
 @tool

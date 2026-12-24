@@ -76,12 +76,25 @@ def mock_pg_timeout(estimated_rows: int = 9_000_000, exceeds_limit: bool = True)
 
 @register_fixture("mock_pg_query_error")
 @contextmanager
-def mock_pg_query_error(error: str = "canceling statement due to statement timeout") -> Iterator[Dict[str, Any]]:
-    """数据库执行报错现场：EXPLAIN 放行，但真正执行 SQL 时返回错误（模拟语句超时 / 连接中断）。"""
+def mock_pg_query_error(
+    error: str = "canceling statement due to statement timeout",
+    also_fail_duckdb: bool = True,
+) -> Iterator[Dict[str, Any]]:
+    """数据库执行报错现场：EXPLAIN 放行，但真正执行 SQL 时返回超时/中断错误（同时屏蔽 Redis SQL 缓存命中）。"""
+    from contextlib import ExitStack
+    from src.agent.clients.duckdb_client import duckdb_client
     from src.agent.clients.postgres_client import postgres_client
+    from src.agent.clients.redis_client import redis_client
 
-    def fake_execute(_sql: str, limit: int = 200) -> Dict[str, Any]:
+    def fake_pg_execute(_sql: str, limit: int = 200) -> Dict[str, Any]:
         return {"engine": "postgresql", "error": error, "rows": []}
 
-    with _patch_attr(postgres_client, "execute_readonly_query", fake_execute):
-        yield {"type": "mock_pg_query_error", "error": error}
+    def fake_duck_execute(_sql: str, limit: int = 500) -> Dict[str, Any]:
+        return {"engine": "duckdb", "error": error, "rows": []}
+
+    with ExitStack() as stack:
+        stack.enter_context(_patch_attr(redis_client, "get_sql_cache", lambda *_a, **_kw: None))
+        stack.enter_context(_patch_attr(postgres_client, "execute_readonly_query", fake_pg_execute))
+        if also_fail_duckdb:
+            stack.enter_context(_patch_attr(duckdb_client, "query_olap", fake_duck_execute))
+        yield {"type": "mock_pg_query_error", "error": error, "also_fail_duckdb": also_fail_duckdb}

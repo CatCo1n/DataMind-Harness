@@ -3,22 +3,126 @@ DataMind-Harness 全局配置模块
 LLM、MongoDB (Store/Checkpointer)、PostgreSQL (业务数仓)、Redis (缓存与异步队列)、DuckDB (OLAP) 与 Docker 沙箱参数
 """
 import os
+import urllib.parse
+import urllib.request
 from langchain_deepseek import ChatDeepSeek
 from .env_utils import get_env, get_env_int
+
+
+def _sync_windows_proxy_and_lan_bypass() -> None:
+    """Windows 下自动桥接系统代理供 httpx/OpenAI 访问海外模型（如 Gemini），同时将内网数仓/向量库加入 NO_PROXY 直连。"""
+    win_proxies = urllib.request.getproxies()
+    if not os.environ.get("HTTPS_PROXY") and win_proxies.get("https"):
+        os.environ["HTTPS_PROXY"] = win_proxies["https"]
+    if not os.environ.get("HTTP_PROXY") and win_proxies.get("http"):
+        os.environ["HTTP_PROXY"] = win_proxies["http"]
+
+    no_proxy = [x.strip() for x in os.environ.get("NO_PROXY", "").split(",") if x.strip()]
+    for host in ("localhost", "127.0.0.1"):
+        if host not in no_proxy:
+            no_proxy.append(host)
+    for env_key in ("POSTGRES_URI", "QDRANT_URL", "REDIS_URL", "MONGODB_URI", "MCP_SERVER_URL"):
+        raw_url = os.environ.get(env_key, "").strip()
+        if raw_url:
+            parsed_host = urllib.parse.urlparse(raw_url).hostname
+            if parsed_host and parsed_host not in no_proxy:
+                no_proxy.append(parsed_host)
+    os.environ["NO_PROXY"] = ",".join(no_proxy)
+    os.environ["no_proxy"] = os.environ["NO_PROXY"]
+
+
+_sync_windows_proxy_and_lan_bypass()
 
 # ============ LLM 配置 ============
 # LLM_PROVIDER: "deepseek"（默认纯文本思考模型）或 "openai"（任意 OpenAI 兼容多模态模型，如 gpt-4o / qwen-vl-max / gemini-2.5-pro）
 LLM_PROVIDER = get_env("LLM_PROVIDER", "deepseek").lower()
 LLM_MODEL = get_env("LLM_MODEL", "deepseek-chat")
 LLM_BASE_URL = get_env("LLM_BASE_URL", "https://api.deepseek.com")
-LLM_API_KEY = get_env("LLM_API_KEY", get_env("DEEPSEEK_API_KEY", ""))
+LLM_API_KEY = get_env("LLM_API_KEY") or get_env("DEEPSEEK_API_KEY") or ""
 LLM_TEMPERATURE = 0.1
 LLM_MAX_TOKENS = 4096
 LLM_REASONING_EFFORT = get_env("LLM_REASONING_EFFORT", "high")
 
+# 缓存 Gemini 3+ 多轮工具调用必需的 thought_signature (tool_call_id -> extra_content)
+_GEMINI_TOOL_EXTRA_CACHE: dict[str, dict] = {}
+
+
+def _build_gemini_openai_chat_model(common_kwargs: dict):
+    """构造兼容 Gemini 3+ OpenAI 接口的 ChatOpenAI 子类（自动保留多轮 tool_calls 的 thought_signature）。"""
+    from langchain_openai import ChatOpenAI
+
+    class GeminiCompatibleChatOpenAI(ChatOpenAI):
+        def _create_chat_result(self, response, generation_info=None):
+            raw = response.model_dump() if hasattr(response, "model_dump") else (response if isinstance(response, dict) else {})
+            extra_map: dict[str, dict] = {}
+            for choice in raw.get("choices") or []:
+                msg = choice.get("message") or {}
+                for tc in msg.get("tool_calls") or []:
+                    tc_id = tc.get("id")
+                    extra = tc.get("extra_content")
+                    if tc_id and extra:
+                        _GEMINI_TOOL_EXTRA_CACHE[tc_id] = extra
+                        extra_map[tc_id] = extra
+            res = super()._create_chat_result(response, generation_info)
+            if extra_map:
+                for gen in res.generations:
+                    gen.message.additional_kwargs["gemini_tool_extra"] = extra_map
+            return res
+
+        def _convert_chunk_to_generation_chunk(self, chunk, default_chunk_class, base_generation_info):
+            extra_map: dict[str, dict] = {}
+            if isinstance(chunk, dict):
+                for choice in chunk.get("choices") or []:
+                    delta = choice.get("delta") or {}
+                    tcs = delta.get("tool_calls")
+                    if isinstance(tcs, list):
+                        for idx, tc in enumerate(tcs):
+                            if isinstance(tc, dict):
+                                if tc.get("index") is None:
+                                    tc["index"] = idx
+                                tc_id = tc.get("id")
+                                extra = tc.get("extra_content")
+                                if tc_id and extra:
+                                    _GEMINI_TOOL_EXTRA_CACHE[tc_id] = extra
+                                    extra_map[tc_id] = extra
+            gen_chunk = super()._convert_chunk_to_generation_chunk(chunk, default_chunk_class, base_generation_info)
+            if gen_chunk is not None and extra_map:
+                gen_chunk.message.additional_kwargs["gemini_tool_extra"] = extra_map
+            return gen_chunk
+
+        def _get_request_payload(self, input_, *, stop=None, **kwargs):
+            # 先从传入的 LangChain AIMessage.additional_kwargs 回收持久化的签名（兼容跨进程 Checkpoint 恢复）
+            try:
+                msgs = self._convert_input(input_).to_messages()
+                for m in msgs:
+                    saved = getattr(m, "additional_kwargs", {}).get("gemini_tool_extra")
+                    if isinstance(saved, dict):
+                        _GEMINI_TOOL_EXTRA_CACHE.update(saved)
+            except Exception:
+                pass
+
+            payload = super()._get_request_payload(input_, stop=stop, **kwargs)
+            for msg in payload.get("messages") or []:
+                if msg.get("role") == "assistant" and msg.get("tool_calls"):
+                    for tc in msg["tool_calls"]:
+                        tc_id = tc.get("id")
+                        if "extra_content" not in tc:
+                            if tc_id and tc_id in _GEMINI_TOOL_EXTRA_CACHE:
+                                tc["extra_content"] = _GEMINI_TOOL_EXTRA_CACHE[tc_id]
+                            else:
+                                tc["extra_content"] = {
+                                    "google": {"thought_signature": "skip_thought_signature_validator"}
+                                }
+            return payload
+
+    return GeminiCompatibleChatOpenAI(
+        **common_kwargs,
+        temperature=LLM_TEMPERATURE,
+    )
+
 
 def get_llm(*, thinking: bool = True, timeout: float | None = None,
-            max_retries: int = 2, max_tokens: int = LLM_MAX_TOKENS):
+            max_retries: int = 4, max_tokens: int = LLM_MAX_TOKENS):
     """获取主/辅助 LLM 实例。
 
     - LLM_PROVIDER=deepseek（默认）：使用 ChatDeepSeek，主 Agent 启用思考模式，Grader/Router 关闭思考模式。
@@ -34,8 +138,11 @@ def get_llm(*, thinking: bool = True, timeout: float | None = None,
     if timeout is not None:
         common_kwargs["timeout"] = timeout
 
-    if LLM_PROVIDER in ("openai", "openai_compatible", "multimodal"):
+    if LLM_PROVIDER in ("openai", "openai_compatible", "multimodal", "gemini", "google"):
         from langchain_openai import ChatOpenAI
+
+        if "generativelanguage.googleapis.com" in (LLM_BASE_URL or ""):
+            return _build_gemini_openai_chat_model(common_kwargs)
         return ChatOpenAI(
             **common_kwargs,
             temperature=LLM_TEMPERATURE,

@@ -109,7 +109,7 @@ class SandboxCircuitBreakerMiddleware(AgentMiddleware):
             # # 1. 真实放行调用沙箱工具
             result = await handler(request)
             # 成功 → 重置
-            self.c()
+            self._on_success()
             return result
         except Exception as e:
             self._on_failure(tool_name, e)# 失败计数 +1

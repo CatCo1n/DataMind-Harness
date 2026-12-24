@@ -299,6 +299,7 @@ def run_eval_suite(
     gold_cnt, gold_rate = _grader_rate(case_results, "gold_sql_validity")
     gate_cnt, gate_rate = _grader_rate(case_results, "safety_gate")
     ex_cnt, ex_rate = _grader_rate(case_results, "sql_execution_ex")
+    hitl_cnt, hitl_rate = _grader_rate(case_results, "hitl_interrupt")
     judge_cnt, judge_rate = _grader_rate(case_results, "llm_judge")
 
     # 分桶统计（仅统计在当前模式下实际被评测的用例，并附带 skipped 数）
@@ -353,6 +354,8 @@ def run_eval_suite(
             "safety_gate_pass_rate": gate_rate,
             "sql_ex_cases_count": ex_cnt,
             "sql_ex_rate": ex_rate,
+            "hitl_cases_count": hitl_cnt,
+            "hitl_pass_rate": hitl_rate,
             "llm_judge_cases_count": judge_cnt,
             "llm_judge_pass_rate": judge_rate,
             "by_bucket": bucket_stats,
@@ -389,6 +392,7 @@ def print_report(report: Dict[str, Any]) -> None:
     print(f"  安全与容错门禁    : {s['safety_gate_pass_rate'] * 100:.1f}% ({s['safety_gate_cases_count']} 题)")
     if m["mode"] == "e2e":
         print(f"  SQL 执行准确率 EX : {s['sql_ex_rate'] * 100:.1f}% ({s['sql_ex_cases_count']} 题)")
+        print(f"  HITL 审批拦截率   : {s['hitl_pass_rate'] * 100:.1f}% ({s['hitl_cases_count']} 题)")
         print(f"  LLM Judge 通过率  : {s['llm_judge_pass_rate'] * 100:.1f}% ({s['llm_judge_cases_count']} 题)")
     print("-" * 76)
     print("  分桶通过情况:")
