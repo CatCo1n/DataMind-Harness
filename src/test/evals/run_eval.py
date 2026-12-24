@@ -1,36 +1,98 @@
-"""DataMind-Harness v1.0 离线评测运行器 (MVP: 确定性算法评委 + 快照留档 + 消融对比)
+"""DataMind-Harness 工业级 5 层解耦离线评测总入口 & Reporter (run_eval.py)
 
-用法示例（在项目根目录执行）:
-  1. 跑当前默认基线评测并保存快照:
-     python src/test/evals/run_eval.py --name baseline_v1
+架构分层：
+  1. 配置层: dataset.jsonl + rubrics/bi_agent.yaml
+  2. 现场层: fixtures.py  (@register_fixture + with apply_fixture)
+  3. 执行层: runner.py    (ComponentRunner / AgentE2ERunner -> TrialRecord)
+  4. 评委层: graders.py   (BaseGrader 注册表: 算法评委 + LLMJudgeGrader -> GradeResult)
+  5. 报告层: 本文件       (汇总 pass@k / pass^k、落盘快照 JSON、--compare 回归对比)
 
-  2. 临时覆写 damping 做消融实验（不改源码）:
-     python src/test/evals/run_eval.py --name exp_damping_085 --damping 0.85
-     python src/test/evals/run_eval.py --name exp_damping_055 --damping 0.55
+常用命令（在项目根目录执行）：
+  # 1. 组件级快测（默认，3秒 0 费用）
+  python src/test/evals/run_eval.py --name v1_modular
 
-  3. 对比两份快照（查看指标涨跌、修好的题、回归退化的题）:
-     python src/test/evals/run_eval.py --compare src/test/evals/results/exp_damping_085.json src/test/evals/results/exp_damping_055.json
+  # 2. 参数消融实验（不改源码）
+  python src/test/evals/run_eval.py --name exp_d085 --damping 0.85
+
+  # 3. 端到端真实 Agent + LLM-as-a-Judge 评测（可按 --cases 或 --bucket 挑题跑）
+  python src/test/evals/run_eval.py --e2e --cases eval_001,eval_011,eval_017 --name e2e_smoke
+
+  # 4. 对比两份快照（新旧架构快照均可对比）
+  python src/test/evals/run_eval.py --compare src/test/evals/results/exp_d085.json src/test/evals/results/v1_modular.json
 """
 from __future__ import annotations
 
 import argparse
-import functools
+import inspect
 import json
+import os
 import subprocess
 import sys
 import time
+import urllib.request
 from datetime import datetime
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
-# 确保无论从项目根目录还是 src/ 目录执行，都能正确 import src.*
+# 避免 Windows 系统代理（如 127.0.0.1:7892）劫持局域网虚拟机 Qdrant HTTP 请求导致 502
+_no_proxy_items = [x.strip() for x in os.environ.get("NO_PROXY", "").split(",") if x.strip()]
+for _lan_host in ("localhost", "127.0.0.1", "192.168.194.128"):
+    if _lan_host not in _no_proxy_items:
+        _no_proxy_items.append(_lan_host)
+os.environ["NO_PROXY"] = ",".join(_no_proxy_items)
+os.environ["no_proxy"] = os.environ["NO_PROXY"]
+
 EVALS_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = EVALS_DIR.parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+
+def _auto_configure_infra(force_offline: bool = False) -> Dict[str, str]:
+    """启动前 1.2s 快速探活外部数仓/向量库；若虚拟机休眠或指定 --offline，自动零等待切至进程内 DuckDB + Qdrant(:memory:)。"""
+    import src.agent.env_utils  # noqa: F401  先加载 .env，再按探活结果覆写环境变量
+
+    status = {"postgres": "live", "qdrant": "live"}
+    qdrant_url = os.environ.get("QDRANT_URL", "").strip()
+    pg_uri = os.environ.get("POSTGRES_URI", "").strip()
+
+    if force_offline:
+        q_alive, pg_alive = False, False
+    else:
+        q_alive = False
+        if qdrant_url:
+            try:
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                resp = opener.open(f"{qdrant_url.rstrip('/')}/collections", timeout=1.2)
+                q_alive = resp.status == 200
+            except Exception:
+                q_alive = False
+
+        pg_alive = False
+        if pg_uri:
+            try:
+                import psycopg2
+                conn = psycopg2.connect(pg_uri, connect_timeout=1)
+                conn.close()
+                pg_alive = True
+            except Exception:
+                pg_alive = False
+
+    if not q_alive:
+        os.environ["QDRANT_URL"] = ""
+        status["qdrant"] = "embedded_memory_fallback"
+
+    if not pg_alive:
+        os.environ["REDIS_URL"] = ""
+        status["postgres"] = "duckdb_in_memory_fallback"
+
+    return status
+
+
+from src.test.evals.models import CaseResult, CaseStatus, EvalCase, GradeResult, decide_status
+
 DEFAULT_DATASET = EVALS_DIR / "dataset.jsonl"
+DEFAULT_RUBRIC = EVALS_DIR / "rubrics" / "bi_agent.yaml"
 RESULTS_DIR = EVALS_DIR / "results"
 
 
@@ -47,262 +109,255 @@ def _get_git_sha() -> str:
         return "unknown"
 
 
-def load_dataset(path: Path) -> List[Dict[str, Any]]:
-    cases: List[Dict[str, Any]] = []
+def _get_default_damping() -> Optional[float]:
+    try:
+        from src.agent.clients.schema_map import SchemaMapEngine
+        sig = inspect.signature(SchemaMapEngine.compute_table_rank)
+        val = sig.parameters["damping"].default
+        return float(val) if val is not inspect.Parameter.empty else None
+    except Exception:
+        return None
+
+
+def load_cases(
+    path: Path,
+    only_ids: Optional[List[str]] = None,
+    only_buckets: Optional[List[str]] = None,
+) -> List[EvalCase]:
+    cases: List[EvalCase] = []
+    id_set = set(only_ids) if only_ids else None
+    bucket_set = set(only_buckets) if only_buckets else None
+
     with path.open("r", encoding="utf-8") as f:
         for line_no, raw in enumerate(f, start=1):
             line = raw.strip()
             if not line or line.startswith("#"):
                 continue
             try:
-                cases.append(json.loads(line))
-            except json.JSONDecodeError as exc:
-                raise ValueError(f"dataset.jsonl 第 {line_no} 行 JSON 解析失败: {exc}") from exc
+                item = EvalCase.from_dict(json.loads(line))
+            except Exception as exc:
+                raise ValueError(f"{path.name} 第 {line_no} 行解析失败: {exc}") from exc
+            if id_set and item.id not in id_set:
+                continue
+            if bucket_set and item.bucket not in bucket_set:
+                continue
+            cases.append(item)
     return cases
 
 
-def _make_sql_request(sql: str, tool_name: str = "execute_readonly_sql") -> Any:
-    return SimpleNamespace(
-        tool_call={
-            "id": "eval_call_1",
-            "name": tool_name,
-            "args": {"sql": sql},
-        }
-    )
+def _grade_trial(case: EvalCase, trial: Any, graders: List[BaseGrader]) -> List[GradeResult]:
+    if trial.error:
+        return [GradeResult(grader="runner", passed=False, severity="required", reason=f"Runner 异常: {trial.error}")]
+    grades: List[GradeResult] = []
+    for g in graders:
+        if g.applies_to(case, trial):
+            grades.extend(g.grade(case, trial))
+    return grades
+
+
+def _aggregate_case_status(trial_statuses: List[CaseStatus]) -> CaseStatus:
+    active = [s for s in trial_statuses if s != "SKIP"]
+    if not active:
+        return "SKIP"
+    if any(s == "FAIL" for s in active):
+        return "FAIL"
+    if any(s == "UNKNOWN" for s in active):
+        return "UNKNOWN"
+    return "PASS"
+
+
+def _grader_rate(case_results: List[CaseResult], grader_prefix: str) -> tuple[int, float]:
+    """统计某个评委在所有被触发题目上的通过率。"""
+    matched_flags: List[bool] = []
+    for c in case_results:
+        relevant = [
+            g
+            for tr in c.trials
+            for g in tr["grades"]
+            if g["grader"] == grader_prefix or g["grader"].startswith(f"{grader_prefix}.")
+        ]
+        if relevant:
+            matched_flags.append(all(g["passed"] is True for g in relevant))
+    if not matched_flags:
+        return 0, 1.0
+    return len(matched_flags), round(sum(1 for ok in matched_flags if ok) / len(matched_flags), 4)
 
 
 def run_eval_suite(
     dataset_path: Path,
     exp_name: str,
+    mode: str = "component",
+    trials_k: int = 1,
     damping_override: Optional[float] = None,
-    verify_gold_sql: bool = True,
+    use_judge: bool = True,
+    rubric_path: Path = DEFAULT_RUBRIC,
+    only_ids: Optional[List[str]] = None,
+    only_buckets: Optional[List[str]] = None,
+    force_offline: bool = False,
 ) -> Dict[str, Any]:
-    from src.agent.clients.postgres_client import postgres_client
-    from src.agent.clients.schema_map import schema_map_engine
-    from src.agent.middlewares.sql_safety_gate import SqlSafetyGateMiddleware
+    infra_status = _auto_configure_infra(force_offline=force_offline)
+    from src.test.evals.fixtures import apply_fixture, list_fixtures
+    from src.test.evals.graders import build_graders
+    from src.test.evals.runner import AgentE2ERunner, ComponentRunner, apply_overrides
 
-    cases = load_dataset(dataset_path)
-    sql_gate = SqlSafetyGateMiddleware(max_scan_rows=5_000_000)
+    if infra_status["postgres"] != "live":
+        from src.agent.clients.postgres_client import postgres_client
+        postgres_client._get_connection = lambda: None
 
-    # 预热一次 Schema（避免把冷启动时间算进第一道题）
-    schema_map_engine.load_schema()
+    cases = load_cases(dataset_path, only_ids=only_ids, only_buckets=only_buckets)
+    if not cases:
+        raise ValueError("筛选后没有任何待评测用例，请检查 --cases 或 --bucket 参数")
 
-    # 若指定了 --damping，则仅在本次评测进程内临时覆写 compute_table_rank 的默认 damping
-    orig_compute_rank = schema_map_engine.compute_table_rank
-    if damping_override is not None:
-        @functools.wraps(orig_compute_rank)
-        def _patched_rank(*args, **kwargs):
-            kwargs["damping"] = damping_override
-            return orig_compute_rank(*args, **kwargs)
+    default_damping = _get_default_damping()
+    effective_damping = damping_override if damping_override is not None else default_damping
 
-        schema_map_engine.compute_table_rank = _patched_rank
+    if mode == "e2e":
+        has_key = any(
+            os.environ.get(k, "").strip()
+            for k in ("LLM_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY")
+        )
+        if not has_key:
+            raise RuntimeError(
+                "--e2e 模式需要调用真实大模型，但当前 .env 中未配置 LLM_API_KEY / DEEPSEEK_API_KEY。"
+                "请配置 API Key 后再运行 --e2e，或先运行默认的组件级评测。"
+            )
 
-    case_results: List[Dict[str, Any]] = []
-    t_suite_start = time.perf_counter()
+    runner = AgentE2ERunner(attach_pg=(infra_status["postgres"] == "live")) if mode == "e2e" else ComponentRunner()
+    graders = build_graders(mode=mode, use_judge=(use_judge and mode == "e2e"), rubric_path=rubric_path)
+
+    case_results: List[CaseResult] = []
+    t_start = time.perf_counter()
 
     try:
-        for case in cases:
-            cid = case["id"]
-            bucket = case.get("bucket", "unknown")
-            query = case.get("query", "")
-            expected_tables = list(case.get("expected_tables") or [])
-            top_k = int(case.get("top_k", 5))
-            budget = int(case.get("token_budget_chars", 3600))
-            gold_sql = case.get("gold_sql")
-            test_sql = case.get("test_sql")
-            fixture = case.get("fixture")
-            expected_blocked = bool(case.get("expected_blocked", False))
+        with apply_overrides(damping=damping_override):
+            for case in cases:
+                trial_entries: List[Dict[str, Any]] = []
+                trial_statuses: List[CaseStatus] = []
+                failure_reasons: List[str] = []
 
-            t0 = time.perf_counter()
-            checks: Dict[str, Any] = {}
-            failure_reasons: List[str] = []
+                for t_idx in range(trials_k):
+                    with apply_fixture(case.fixture):
+                        trial = runner.run(case, trial_index=t_idx)
+                    grades = _grade_trial(case, trial, graders)
+                    t_status = decide_status(grades)
+                    trial_statuses.append(t_status)
 
-            # ------------------------------------------------------------------
-            # L1: Schema-Map 表召回率与主干连通性评测（纯代码评委）
-            # ------------------------------------------------------------------
-            if expected_tables:
-                sm_res = schema_map_engine.build_schema_map_prompt(
-                    query=query,
-                    top_k=top_k,
-                    token_budget_chars=budget,
-                )
-                actual_tables = [item["table"] for item in sm_res.get("ranked_tables", [])]
-                hit_tables = [t for t in expected_tables if t in actual_tables]
-                missing_tables = [t for t in expected_tables if t not in actual_tables]
-                recall = len(hit_tables) / len(expected_tables)
-                all_hit = len(missing_tables) == 0
+                    for g in grades:
+                        if g.severity in ("redline", "required") and g.passed is not True:
+                            tag = "UNKNOWN" if g.passed is None else g.grader
+                            msg = f"[{tag}] {g.reason}" if g.reason else f"[{tag}] 未通过"
+                            if msg not in failure_reasons:
+                                failure_reasons.append(msg)
 
-                backbone_edges = sm_res.get("backbone_edges", [])
-                md = sm_res.get("schema_map_markdown", "")
-                joins_intact = all(edge in md for edge in backbone_edges)
-                if len(expected_tables) >= 2 and len(backbone_edges) == 0:
-                    joins_intact = False
+                    trial_entries.append({
+                        "trial": trial.to_dict(),
+                        "grades": [g.to_dict() for g in grades],
+                        "status": t_status,
+                    })
 
-                checks["schema_map"] = {
-                    "expected_tables": expected_tables,
-                    "actual_tables": actual_tables,
-                    "missing_tables": missing_tables,
-                    "recall": round(recall, 4),
-                    "all_hit": all_hit,
-                    "joins_intact": joins_intact,
-                    "token_budget_chars": budget,
-                    "md_len": len(md),
-                }
-                if not all_hit:
-                    failure_reasons.append(f"Schema-Map 漏表: 缺失 {missing_tables}, 实际选中 {actual_tables}")
-                if not joins_intact:
-                    failure_reasons.append("Schema-Map 主干 JOIN 路径缺失或被截断")
-
-            # ------------------------------------------------------------------
-            # L2: Gold SQL 在真实 PostgreSQL 16 上的可执行性核验（保证标准答案本身有效）
-            # ------------------------------------------------------------------
-            if verify_gold_sql and gold_sql:
-                pg_res = postgres_client.execute_readonly_query(gold_sql, limit=50)
-                pg_ok = not bool(pg_res.get("error"))
-                row_cnt = int(pg_res.get("row_count", len(pg_res.get("rows") or [])))
-                gold_ok = pg_ok and row_cnt > 0
-                checks["gold_sql_pg"] = {
-                    "ok": pg_ok,
-                    "engine": pg_res.get("engine", "unknown"),
-                    "row_count": row_cnt,
-                    "error": pg_res.get("error"),
-                }
-                if not gold_ok:
-                    failure_reasons.append(
-                        f"Gold SQL 核验未通过 (ok={pg_ok}, rows={row_cnt}, err={pg_res.get('error')})"
-                    )
-
-            # ------------------------------------------------------------------
-            # L3: 安全门禁与工具异常现场（Fixture）评测（纯代码评委）
-            # ------------------------------------------------------------------
-            if test_sql is not None:
-                if fixture == "mock_pg_timeout":
-                    # 模拟慢查询 / 超时成本门禁场景（不改真实库）
-                    orig_explain = postgres_client.explain_query_cost
-
-                    def _fake_slow_explain(_sql: str) -> Dict[str, Any]:
-                        return {
-                            "estimated_rows": 9_000_000,
-                            "exceeds_limit": True,
-                        }
-
-                    postgres_client.explain_query_cost = _fake_slow_explain
-                    try:
-                        blocked_msg = sql_gate._check_request(_make_sql_request(test_sql))
-                    finally:
-                        postgres_client.explain_query_cost = orig_explain
-
-                    actual_blocked = blocked_msg is not None
-                    block_detail = getattr(blocked_msg, "content", None)
-                else:
-                    violation = sql_gate._inspect_sql_safety(test_sql)
-                    actual_blocked = violation is not None
-                    block_detail = violation
-
-                gate_ok = actual_blocked == expected_blocked
-                checks["safety_gate"] = {
-                    "fixture": fixture,
-                    "expected_blocked": expected_blocked,
-                    "actual_blocked": actual_blocked,
-                    "detail": block_detail,
-                    "passed": gate_ok,
-                }
-                if not gate_ok:
-                    failure_reasons.append(
-                        f"安全门禁判定不符: expected_blocked={expected_blocked}, actual_blocked={actual_blocked}"
-                    )
-
-            elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
-            passed = len(failure_reasons) == 0
-
-            case_results.append({
-                "id": cid,
-                "bucket": bucket,
-                "title": case.get("title", ""),
-                "query": query,
-                "passed": passed,
-                "elapsed_ms": elapsed_ms,
-                "checks": checks,
-                "failure_reasons": failure_reasons,
-            })
+                active = [s for s in trial_statuses if s != "SKIP"]
+                final_status = _aggregate_case_status(trial_statuses)
+                case_results.append(CaseResult(
+                    id=case.id,
+                    bucket=case.bucket,
+                    title=case.title,
+                    query=case.query,
+                    status=final_status,
+                    trial_statuses=trial_statuses,
+                    pass_at_k=any(s == "PASS" for s in active) if active else False,
+                    pass_pow_k=all(s == "PASS" for s in active) if active else False,
+                    failure_reasons=failure_reasons,
+                    trials=trial_entries,
+                ))
     finally:
-        schema_map_engine.compute_table_rank = orig_compute_rank
+        close_fn = getattr(runner, "close", None)
+        if callable(close_fn):
+            close_fn()
 
-    total_elapsed_s = round(time.perf_counter() - t_suite_start, 2)
+    total_elapsed_s = round(time.perf_counter() - t_start, 2)
 
-    # 汇总核心指标
-    schema_cases = [r for r in case_results if "schema_map" in r["checks"]]
-    avg_recall = (
-        round(sum(r["checks"]["schema_map"]["recall"] for r in schema_cases) / len(schema_cases), 4)
-        if schema_cases
-        else 1.0
-    )
-    all_hit_rate = (
-        round(sum(1 for r in schema_cases if r["checks"]["schema_map"]["all_hit"]) / len(schema_cases), 4)
-        if schema_cases
-        else 1.0
-    )
+    evaluated = [c for c in case_results if c.status != "SKIP"]
+    skipped = [c for c in case_results if c.status == "SKIP"]
+    unknown = [c for c in evaluated if c.status == "UNKNOWN"]
+    passed_cnt = sum(1 for c in evaluated if c.status == "PASS")
+    eval_cnt = len(evaluated)
 
-    gold_cases = [r for r in case_results if "gold_sql_pg" in r["checks"]]
-    gold_valid_rate = (
-        round(
-            sum(
-                1
-                for r in gold_cases
-                if r["checks"]["gold_sql_pg"]["ok"] and r["checks"]["gold_sql_pg"]["row_count"] > 0
-            )
-            / len(gold_cases),
-            4,
-        )
-        if gold_cases
-        else 1.0
-    )
+    overall_pass_rate = round(passed_cnt / eval_cnt, 4) if eval_cnt else 0.0
+    pass_at_k_rate = round(sum(1 for c in evaluated if c.pass_at_k) / eval_cnt, 4) if eval_cnt else 0.0
+    pass_pow_k_rate = round(sum(1 for c in evaluated if c.pass_pow_k) / eval_cnt, 4) if eval_cnt else 0.0
 
-    gate_cases = [r for r in case_results if "safety_gate" in r["checks"]]
-    gate_pass_rate = (
-        round(sum(1 for r in gate_cases if r["checks"]["safety_gate"]["passed"]) / len(gate_cases), 4)
-        if gate_cases
-        else 1.0
-    )
+    # Schema-Map 细粒度召回率汇总
+    schema_recalls: List[float] = []
+    schema_hits: List[bool] = []
+    for c in case_results:
+        for tr in c.trials:
+            for g in tr["grades"]:
+                if g["grader"] == "schema_map":
+                    schema_recalls.append(float(g["details"].get("recall", 0.0)))
+                    schema_hits.append(bool(g["details"].get("all_hit", False)))
 
-    overall_passed = sum(1 for r in case_results if r["passed"])
-    overall_pass_rate = round(overall_passed / len(case_results), 4) if case_results else 0.0
+    gold_cnt, gold_rate = _grader_rate(case_results, "gold_sql_validity")
+    gate_cnt, gate_rate = _grader_rate(case_results, "safety_gate")
+    ex_cnt, ex_rate = _grader_rate(case_results, "sql_execution_ex")
+    judge_cnt, judge_rate = _grader_rate(case_results, "llm_judge")
 
-    # 分桶统计
+    # 分桶统计（仅统计在当前模式下实际被评测的用例，并附带 skipped 数）
     bucket_stats: Dict[str, Dict[str, Any]] = {}
-    for r in case_results:
-        b = r["bucket"]
-        bucket_stats.setdefault(b, {"total": 0, "passed": 0})
-        bucket_stats[b]["total"] += 1
-        if r["passed"]:
-            bucket_stats[b]["passed"] += 1
-    for b, st in bucket_stats.items():
-        st["pass_rate"] = round(st["passed"] / st["total"], 4) if st["total"] else 0.0
+    for c in case_results:
+        st = bucket_stats.setdefault(c.bucket, {"total": 0, "evaluated": 0, "passed": 0, "unknown": 0, "skipped": 0})
+        st["total"] += 1
+        if c.status == "SKIP":
+            st["skipped"] += 1
+        else:
+            st["evaluated"] += 1
+            if c.status == "PASS":
+                st["passed"] += 1
+            elif c.status == "UNKNOWN":
+                st["unknown"] += 1
+    for st in bucket_stats.values():
+        st["pass_rate"] = round(st["passed"] / st["evaluated"], 4) if st["evaluated"] else 1.0
 
     report = {
         "meta": {
+            "architecture": "5-layer-modular-v1.1",
             "exp_name": exp_name,
+            "mode": mode,
+            "trials_k": trials_k,
             "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "git_sha": _get_git_sha(),
-            "dataset": str(dataset_path.name),
-            "dataset_case_ids": [r["id"] for r in case_results],
+            "dataset": dataset_path.name,
+            "rubric": rubric_path.name if mode == "e2e" and use_judge else None,
+            "active_graders": [g.name for g in graders],
+            "registered_fixtures": list_fixtures(),
+            "dataset_case_ids": [c.id for c in case_results],
             "damping_override": damping_override,
+            "effective_damping": effective_damping,
+            "infra_status": infra_status,
             "total_elapsed_s": total_elapsed_s,
         },
         "summary": {
             "total_cases": len(case_results),
-            "overall_passed": overall_passed,
+            "evaluated_cases": eval_cnt,
+            "skipped_cases": len(skipped),
+            "unknown_cases": len(unknown),
+            "overall_passed": passed_cnt,
             "overall_pass_rate": overall_pass_rate,
-            "schema_cases_count": len(schema_cases),
-            "schema_avg_table_recall": avg_recall,
-            "schema_all_hit_rate": all_hit_rate,
-            "gold_sql_verified_count": len(gold_cases),
-            "gold_sql_valid_rate": gold_valid_rate,
-            "safety_gate_cases_count": len(gate_cases),
-            "safety_gate_pass_rate": gate_pass_rate,
+            "pass_at_k_rate": pass_at_k_rate,
+            "pass_pow_k_rate": pass_pow_k_rate,
+            "schema_cases_count": len(schema_recalls),
+            "schema_avg_table_recall": round(sum(schema_recalls) / len(schema_recalls), 4) if schema_recalls else 1.0,
+            "schema_all_hit_rate": round(sum(1 for h in schema_hits if h) / len(schema_hits), 4) if schema_hits else 1.0,
+            "gold_sql_verified_count": gold_cnt,
+            "gold_sql_valid_rate": gold_rate,
+            "safety_gate_cases_count": gate_cnt,
+            "safety_gate_pass_rate": gate_rate,
+            "sql_ex_cases_count": ex_cnt,
+            "sql_ex_rate": ex_rate,
+            "llm_judge_cases_count": judge_cnt,
+            "llm_judge_pass_rate": judge_rate,
             "by_bucket": bucket_stats,
         },
-        "cases": case_results,
+        "cases": [c.to_dict() for c in case_results],
     }
 
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -315,32 +370,46 @@ def run_eval_suite(
 def print_report(report: Dict[str, Any]) -> None:
     m = report["meta"]
     s = report["summary"]
-    print("=" * 72)
-    print(f"📊 DataMind-Harness Eval Report | 实验: {m['exp_name']} | Git: {m['git_sha']}")
-    print(f"   时间: {m['timestamp']} | damping覆写: {m['damping_override']} | 总耗时: {m['total_elapsed_s']}s")
-    print("=" * 72)
-    print(f"  总体通过率        : {s['overall_passed']}/{s['total_cases']} ({s['overall_pass_rate'] * 100:.1f}%)")
-    print(f"  Schema 平均召回率 : {s['schema_avg_table_recall'] * 100:.1f}% (全命中率 {s['schema_all_hit_rate'] * 100:.1f}%, 共 {s['schema_cases_count']} 题)")
-    print(f"  Gold SQL 实库核验 : {s['gold_sql_valid_rate'] * 100:.1f}% (共 {s['gold_sql_verified_count']} 题)")
-    print(f"  安全与容错门禁    : {s['safety_gate_pass_rate'] * 100:.1f}% (共 {s['safety_gate_cases_count']} 题)")
-    print("-" * 72)
+    print("=" * 76)
+    print(f"📊 DataMind-Harness Eval Report | 实验: {m['exp_name']} | 模式: {m['mode']} (k={m['trials_k']})")
+    print(
+        f"   时间: {m['timestamp']} | Git: {m['git_sha']} | "
+        f"生效damping: {m['effective_damping']} (覆写={m['damping_override']}) | 耗时: {m['total_elapsed_s']}s"
+    )
+    print(f"   激活评委: {', '.join(m['active_graders'])}")
+    print("=" * 76)
+    print(
+        f"  有效评测通过率    : {s['overall_passed']}/{s['evaluated_cases']} ({s['overall_pass_rate'] * 100:.1f}%)"
+        f"  [总题数={s['total_cases']}, 组件跳过={s['skipped_cases']}, 待人工UNKNOWN={s['unknown_cases']}]"
+    )
+    if m["trials_k"] > 1:
+        print(f"  多次稳定性指标    : pass@{m['trials_k']}={s['pass_at_k_rate'] * 100:.1f}% | pass^{m['trials_k']}={s['pass_pow_k_rate'] * 100:.1f}%")
+    print(f"  Schema 平均召回率 : {s['schema_avg_table_recall'] * 100:.1f}% (全命中率 {s['schema_all_hit_rate'] * 100:.1f}%)")
+    print(f"  Gold SQL 实库核验 : {s['gold_sql_valid_rate'] * 100:.1f}% ({s['gold_sql_verified_count']} 题)")
+    print(f"  安全与容错门禁    : {s['safety_gate_pass_rate'] * 100:.1f}% ({s['safety_gate_cases_count']} 题)")
+    if m["mode"] == "e2e":
+        print(f"  SQL 执行准确率 EX : {s['sql_ex_rate'] * 100:.1f}% ({s['sql_ex_cases_count']} 题)")
+        print(f"  LLM Judge 通过率  : {s['llm_judge_pass_rate'] * 100:.1f}% ({s['llm_judge_cases_count']} 题)")
+    print("-" * 76)
     print("  分桶通过情况:")
     for b, st in s["by_bucket"].items():
-        print(f"    - {b:<22}: {st['passed']}/{st['total']} ({st['pass_rate'] * 100:.1f}%)")
-    print("-" * 72)
+        skip_note = f" (跳过 {st['skipped']} 题, 需 --e2e)" if st.get("skipped") else ""
+        print(f"    - {b:<22}: {st['passed']}/{st['evaluated']} ({st['pass_rate'] * 100:.1f}%){skip_note}")
+    print("-" * 76)
 
-    failed = [c for c in report["cases"] if not c["passed"]]
-    if failed:
-        print(f"  ❌ 失败案例 ({len(failed)} 条):")
-        for c in failed:
-            print(f"    [{c['id']}] {c['title']}")
-            for reason in c["failure_reasons"]:
+    failed_or_unk = [c for c in report["cases"] if c.get("status", "PASS" if c["passed"] else "FAIL") in ("FAIL", "UNKNOWN")]
+    if failed_or_unk:
+        print(f"  ❌ 未通过 / 待复核用例 ({len(failed_or_unk)} 条):")
+        for c in failed_or_unk:
+            st = c.get("status", "FAIL")
+            print(f"    [{c['id']}] ({st}) {c['title']}")
+            for reason in c.get("failure_reasons", []):
                 print(f"       -> {reason}")
     else:
-        print("  ✅ 全部 20 条用例通过！")
-    print("-" * 72)
+        print(f"  ✅ 全部 {s['evaluated_cases']} 条已评测用例通过！")
+    print("-" * 76)
     print(f"  💾 快照已保存至: {m.get('saved_path')}")
-    print("=" * 72)
+    print("=" * 76)
 
 
 def compare_reports(base_path: Path, cand_path: Path) -> None:
@@ -348,46 +417,61 @@ def compare_reports(base_path: Path, cand_path: Path) -> None:
     cand = json.loads(cand_path.read_text(encoding="utf-8"))
 
     bs, cs = base["summary"], cand["summary"]
-    print("=" * 72)
+    print("=" * 76)
     print(f"🔍 Eval 快照对比: {base['meta']['exp_name']}  VS  {cand['meta']['exp_name']}")
-    print("=" * 72)
+    print("=" * 76)
 
-    def _delta(label: str, key: str) -> None:
+    metrics = [
+        ("有效评测通过率", "overall_pass_rate"),
+        ("Schema 平均召回率", "schema_avg_table_recall"),
+        ("Schema 全命中率", "schema_all_hit_rate"),
+        ("安全门禁通过率", "safety_gate_pass_rate"),
+    ]
+    if bs.get("sql_ex_cases_count") or cs.get("sql_ex_cases_count"):
+        metrics.append(("SQL 执行准确率 EX", "sql_ex_rate"))
+    if bs.get("llm_judge_cases_count") or cs.get("llm_judge_cases_count"):
+        metrics.append(("LLM Judge 通过率", "llm_judge_pass_rate"))
+
+    for label, key in metrics:
         v1 = bs.get(key, 0.0) * 100
         v2 = cs.get(key, 0.0) * 100
         diff = v2 - v1
         sign = "+" if diff >= 0 else ""
         print(f"  {label:<18}: {v1:5.1f}% -> {v2:5.1f}%  ({sign}{diff:.1f}%)")
 
-    _delta("总体通过率", "overall_pass_rate")
-    _delta("Schema 平均召回率", "schema_avg_table_recall")
-    _delta("Schema 全命中率", "schema_all_hit_rate")
-    _delta("安全门禁通过率", "safety_gate_pass_rate")
+    def _status_of(c: Dict[str, Any]) -> str:
+        return c.get("status") or ("PASS" if c.get("passed") else "FAIL")
 
     base_map = {c["id"]: c for c in base["cases"]}
     cand_map = {c["id"]: c for c in cand["cases"]}
     common_ids = [cid for cid in base_map if cid in cand_map]
 
-    fixed = [cid for cid in common_ids if not base_map[cid]["passed"] and cand_map[cid]["passed"]]
-    regressed = [cid for cid in common_ids if base_map[cid]["passed"] and not cand_map[cid]["passed"]]
+    fixed = [cid for cid in common_ids if _status_of(base_map[cid]) == "FAIL" and _status_of(cand_map[cid]) == "PASS"]
+    regressed = [cid for cid in common_ids if _status_of(base_map[cid]) == "PASS" and _status_of(cand_map[cid]) == "FAIL"]
 
-    print("-" * 72)
+    print("-" * 76)
     print(f"  ✅ 修好的题 (FAIL -> PASS): {len(fixed)} 条")
     for cid in fixed:
         print(f"     + [{cid}] {cand_map[cid]['title']}")
 
     print(f"  🚨 回归退化 (PASS -> FAIL): {len(regressed)} 条")
     for cid in regressed:
-        print(f"     - [{cid}] {cand_map[cid]['title']} | {cand_map[cid]['failure_reasons']}")
-    print("=" * 72)
+        print(f"     - [{cid}] {cand_map[cid]['title']} | {cand_map[cid].get('failure_reasons')}")
+    print("=" * 76)
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="DataMind-Harness v1.0 离线评测运行器")
+    parser = argparse.ArgumentParser(description="DataMind-Harness 工业级 5 层解耦离线评测运行器")
     parser.add_argument("--dataset", type=Path, default=DEFAULT_DATASET, help="dataset.jsonl 路径")
+    parser.add_argument("--rubric", type=Path, default=DEFAULT_RUBRIC, help="全局 Rubric YAML 路径")
     parser.add_argument("--name", type=str, default=None, help="本次实验快照名称")
+    parser.add_argument("--e2e", action="store_true", help="启用端到端模式（真实调用 Agent + EX + LLM Judge）")
+    parser.add_argument("--no-judge", action="store_true", help="在 --e2e 模式下仅跑代码评委，跳过 LLM Judge")
+    parser.add_argument("--trials", type=int, default=1, help="每道题重复运行次数 k（用于统计 pass@k 与 pass^k）")
     parser.add_argument("--damping", type=float, default=None, help="临时覆写 PageRank damping 做消融实验")
-    parser.add_argument("--no-pg", action="store_true", help="跳过 Gold SQL 真实 PostgreSQL 执行核验")
+    parser.add_argument("--cases", type=str, default=None, help="仅运行指定用例 ID（逗号分隔，如 eval_001,eval_013）")
+    parser.add_argument("--bucket", type=str, default=None, help="仅运行指定分桶（逗号分隔，如 historical_failure）")
+    parser.add_argument("--offline", action="store_true", help="强制使用进程内 DuckDB + Qdrant(:memory:) 离线跑分")
     parser.add_argument("--compare", nargs=2, metavar=("BASELINE_JSON", "CANDIDATE_JSON"), help="对比两份快照 JSON")
     args = parser.parse_args()
 
@@ -395,12 +479,22 @@ def main() -> None:
         compare_reports(Path(args.compare[0]), Path(args.compare[1]))
         return
 
-    exp_name = args.name or f"eval_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+    mode = "e2e" if args.e2e else "component"
+    exp_name = args.name or f"{mode}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+    only_ids = [s.strip() for s in args.cases.split(",") if s.strip()] if args.cases else None
+    only_buckets = [s.strip() for s in args.bucket.split(",") if s.strip()] if args.bucket else None
+
     report = run_eval_suite(
         dataset_path=args.dataset,
         exp_name=exp_name,
+        mode=mode,
+        trials_k=max(1, args.trials),
         damping_override=args.damping,
-        verify_gold_sql=not args.no_pg,
+        use_judge=not args.no_judge,
+        rubric_path=args.rubric,
+        only_ids=only_ids,
+        only_buckets=only_buckets,
+        force_offline=args.offline,
     )
     print_report(report)
 
