@@ -170,6 +170,193 @@ _SEED_SQL_STATEMENTS = [
     (8002, 1004, 203, '华东', 18000.0, 'pending'),
     (8003, 1005, 204, '华东', 12500.0, 'settled');
     """,
+    """
+    CREATE TABLE IF NOT EXISTS dim_warehouses (
+        warehouse_id INTEGER PRIMARY KEY,
+        warehouse_code VARCHAR(32),
+        warehouse_name VARCHAR(128),
+        warehouse_region VARCHAR(32),
+        capacity_sqm INTEGER,
+        tier_level VARCHAR(16)
+    );
+    """,
+    "DELETE FROM dim_warehouses;",
+    """
+    INSERT INTO dim_warehouses VALUES
+    (401, 'WH-SH-RDC', '上海嘉定智能总仓', '华东', 28000, 'RDC'),
+    (402, 'WH-SZ-RDC', '深圳宝安华南分拨仓', '华南', 16000, 'RDC'),
+    (403, 'WH-TJ-FDC', '天津武清华北前置仓', '华北', 9500, 'FDC');
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS dim_carriers (
+        carrier_id INTEGER PRIMARY KEY,
+        carrier_name VARCHAR(128),
+        transport_mode VARCHAR(32),
+        on_time_rate DOUBLE,
+        carrier_status VARCHAR(16)
+    );
+    """,
+    "DELETE FROM dim_carriers;",
+    """
+    INSERT INTO dim_carriers VALUES
+    (601, '顺丰快运工业专线', '航空特快', 98.2, 'active'),
+    (602, '德邦重货干线物流', '干线整车', 93.5, 'active'),
+    (603, '安能零担货运', '零担快运', 84.1, 'active');
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS fact_shipments (
+        shipment_id INTEGER PRIMARY KEY,
+        order_id INTEGER,
+        warehouse_id INTEGER,
+        carrier_id INTEGER,
+        ship_date VARCHAR(32),
+        delivery_days INTEGER,
+        actual_freight DOUBLE,
+        shipment_status VARCHAR(32)
+    );
+    """,
+    "DELETE FROM fact_shipments;",
+    """
+    INSERT INTO fact_shipments VALUES
+    (11001, 1001, 401, 601, '2026-10-06', 2, 1180.0, 'delivered'),
+    (11002, 1002, 401, 602, '2026-10-13', 3, 880.0, 'delivered'),
+    (11003, 1003, 402, 602, '2026-10-19', 3, 1460.0, 'delivered'),
+    (11004, 1004, 401, 603, '2026-11-04', 7, 3650.0, 'delayed'),
+    (11005, 1005, 401, 603, '2026-11-10', 6, 2820.0, 'delayed'),
+    (11006, 1006, 403, 602, '2026-11-16', 4, 1050.0, 'in_transit');
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS fact_purchase_orders (
+        po_id INTEGER PRIMARY KEY,
+        po_no VARCHAR(64),
+        supplier_id INTEGER,
+        product_id INTEGER,
+        warehouse_id INTEGER,
+        po_date VARCHAR(32),
+        ordered_qty INTEGER,
+        po_amount DOUBLE,
+        po_status VARCHAR(32)
+    );
+    """,
+    "DELETE FROM fact_purchase_orders;",
+    """
+    INSERT INTO fact_purchase_orders VALUES
+    (12001, 'PO-202609-01', 201, 301, 401, '2026-09-20', 600, 72000.0, 'received'),
+    (12002, 'PO-202609-02', 202, 302, 401, '2026-09-25', 250, 112500.0, 'received'),
+    (12003, 'PO-202610-01', 203, 303, 402, '2026-10-08', 200, 136000.0, 'received'),
+    (12004, 'PO-202611-01', 204, 304, 403, '2026-11-02', 100, 89000.0, 'in_production');
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS fact_ap_settlements (
+        settlement_id INTEGER PRIMARY KEY,
+        po_id INTEGER,
+        supplier_id INTEGER,
+        settle_date VARCHAR(32),
+        settled_amount DOUBLE,
+        deduction_amount DOUBLE,
+        settle_status VARCHAR(32)
+    );
+    """,
+    "DELETE FROM fact_ap_settlements;",
+    """
+    INSERT INTO fact_ap_settlements VALUES
+    (13001, 12001, 201, '2026-10-25', 72000.0, 0.0, 'completed'),
+    (13002, 12002, 202, '2026-10-30', 112500.0, 0.0, 'completed'),
+    (13003, 12003, 203, '2026-11-18', 113500.0, 22500.0, 'pending_audit');
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS dim_campaigns (
+        campaign_id INTEGER PRIMARY KEY,
+        campaign_name VARCHAR(128),
+        channel VARCHAR(64),
+        budget_amount DOUBLE,
+        start_date VARCHAR(32),
+        end_date VARCHAR(32)
+    );
+    """,
+    "DELETE FROM dim_campaigns;",
+    """
+    INSERT INTO dim_campaigns VALUES
+    (1401, '秋季工博会精密制造专场', '工业工博会', 50000.0, '2026-10-01', '2026-10-31'),
+    (1402, 'Q4战略大客户年度框采激励', '大客户直拓', 80000.0, '2026-11-01', '2026-11-30'),
+    (1403, '华东老客户备件复购补贴', '老客复购激励', 30000.0, '2026-10-15', '2026-11-30');
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS fact_order_promotions (
+        promo_id INTEGER PRIMARY KEY,
+        order_id INTEGER,
+        campaign_id INTEGER,
+        coupon_code VARCHAR(64),
+        subsidy_amount DOUBLE
+    );
+    """,
+    "DELETE FROM fact_order_promotions;",
+    """
+    INSERT INTO fact_order_promotions VALUES
+    (15001, 1001, 1401, 'CIIF-2000', 2000.0),
+    (15002, 1002, 1403, 'REP-1500', 1500.0),
+    (15003, 1003, 1401, 'CIIF-3000', 3000.0),
+    (15004, 1004, 1402, 'KA-4500', 4500.0),
+    (15005, 1005, 1403, 'REP-3200', 3200.0);
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS fact_ar_invoices (
+        invoice_id INTEGER PRIMARY KEY,
+        invoice_no VARCHAR(64),
+        order_id INTEGER,
+        customer_id INTEGER,
+        billing_date VARCHAR(32),
+        billed_amount DOUBLE,
+        paid_amount DOUBLE,
+        invoice_status VARCHAR(32)
+    );
+    """,
+    "DELETE FROM fact_ar_invoices;",
+    """
+    INSERT INTO fact_ar_invoices VALUES
+    (16001, 'INV-202610-001', 1001, 101, '2026-10-06', 67200.0, 67200.0, 'paid'),
+    (16002, 'INV-202610-002', 1002, 102, '2026-10-13', 53400.0, 53400.0, 'paid'),
+    (16003, 'INV-202610-003', 1003, 103, '2026-10-19', 90500.0, 90500.0, 'paid'),
+    (16004, 'INV-202611-001', 1004, 101, '2026-11-04', 70300.0, 35000.0, 'partial'),
+    (16005, 'INV-202611-002', 1005, 104, '2026-11-10', 61700.0, 0.0, 'overdue');
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS fact_service_tickets (
+        ticket_id INTEGER PRIMARY KEY,
+        return_id INTEGER,
+        customer_id INTEGER,
+        severity VARCHAR(16),
+        sla_hours INTEGER,
+        repair_cost DOUBLE,
+        ticket_status VARCHAR(32)
+    );
+    """,
+    "DELETE FROM fact_service_tickets;",
+    """
+    INSERT INTO fact_service_tickets VALUES
+    (17001, 9001, 101, 'P2', 18, 1200.0, 'closed'),
+    (17002, 9002, 101, 'P1', 42, 4600.0, 'open'),
+    (17003, 9003, 104, 'P1', 36, 3800.0, 'closed');
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS fact_equipment_telemetry (
+        telemetry_id INTEGER PRIMARY KEY,
+        part_ref_id INTEGER,
+        client_code INTEGER,
+        alarm_type VARCHAR(64),
+        peak_temp_c DOUBLE,
+        vibration_mm_s DOUBLE,
+        alarm_date VARCHAR(32)
+    );
+    """,
+    "DELETE FROM fact_equipment_telemetry;",
+    """
+    INSERT INTO fact_equipment_telemetry VALUES
+    (18001, 303, 101, '过热预警', 96.5, 3.2, '2026-10-18'),
+    (18002, 303, 101, '过热预警', 102.8, 4.1, '2026-11-08'),
+    (18003, 304, 104, '油压跌落', 78.4, 7.85, '2026-11-12'),
+    (18004, 301, 103, '高频谐振', 65.2, 6.4, '2026-11-15');
+    """,
 ]
 
 

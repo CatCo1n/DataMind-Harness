@@ -20,7 +20,7 @@ DataMind-Harness 面向复杂多表企业数仓的 NL2SQL 取数、统计归因�
     * 同步灌入 Qdrant 的 `datamind_table_cards` 与 `datamind_golden_sqls` 双向量集合（同时支持执行成功 SQL 在线自演进回流）。
 * **第二阶段（在线查询毫秒级召回）**：
   * **三路混合 Personalized PageRank**：融合「标识符/表画像同义词精确匹配 + Qdrant Table-Card 余弦相似度 + Qdrant Top-K 相似 Golden SQL 表加权」构造个性化向量，在血缘图上游走选出核心表；
-  * **多源 BFS 自动补桥 + Kruskal 最大生成树防环分栏**：自动补齐孤岛中间桥表，并将关联边拆分为 **「🌲 默认主干连法（无环生成树）」** 与 **「🔄 备选替换连法」**，防止三角形环路 `JOIN` 导致金额翻倍；
+  * **多源带权最短路自动补桥 + Kruskal 最大生成树防环分栏**：采用 `(跳数 hops, -累计边权, -枢纽连通度)` 优先队列自动补齐孤岛中间桥表（同跳数确定性优选核心主干表而非边缘工单表），并将关联边拆分为 **「🌲 默认主干连法（无环生成树）」** 与 **「🔄 备选替换连法」**，防止三角形环路 `JOIN` 导致金额翻倍；
   * **Aider 同款二分查找控预算**：连同内联列采样枚举值在 `token_budget_chars` 内二分寻找最大完整表数 `k`，绝不截断底部的 `JOIN ON` 路径。
 
 ### 2. Harness Engineering 中间件治理栈
@@ -39,7 +39,7 @@ DataMind-Harness 面向复杂多表企业数仓的 NL2SQL 取数、统计归因�
   * `SandboxManager` 维护预热容器池与运行租约，`SandboxBackendProxy` 支持容器故障无缝热替换，`SandboxCircuitBreakerMiddleware` 提供三态熔断保护。
 
 ### 3. DuckDB 零拷贝加速、多子图协同与多模态输入
-* **DuckDB 零拷贝挂载 PostgreSQL**：服务启动时自动通过 `ATTACH ... AS pg (TYPE POSTGRES, READ_ONLY)` 挂载外部数仓，支持单机列存向量化 OLAP 分析，离线时无缝回退至内置 8 张完整业务演示表；
+* **DuckDB 零拷贝挂载 PostgreSQL**：服务启动时自动通过 `ATTACH ... AS pg (TYPE POSTGRES, READ_ONLY)` 挂载外部数仓，支持单机列存向量化 OLAP 分析，离线时无缝回退至内置 18 张完整业务演示表（覆盖订单、履约物流、采购应付、营销核销、应收开票、售后工单及 2 张无外键异名孤岛表）；
 * **三大专职 SubAgent + 渐进式技能（Skills）**：内置 `schema-engineer`、`python-scientist`、`report-narrator` 三个独立上下文子图，以及 `metric-attribution` 指标波动归因技能；
 * **多模态对话输入**：`ChatRequest` 支持携带 `images`（URL / Base64 Data-URI），可一键切换 OpenAI 兼容多模态模型（如 GPT-4o / Qwen-VL / Gemini）完成报表截图解读与取数联动。
 
@@ -52,15 +52,16 @@ DataMind-Harness 面向复杂多表企业数仓的 NL2SQL 取数、统计归因�
 
 ![DataMind-Harness 工业级 AI Agent Eval 五层解耦架构](./src/test/evals/eval_architecture.png)
 
-* **5 层解耦评测架构（`src/test/evals/`）**：
-  1. **声明式配置层**：`dataset.jsonl`（20 条五桶黄金集：8 主路径 + 4 模糊边界 + 4 历史真坑 + 2 工具/权限异常 + 2 高危红线）+ `rubrics/bi_agent.yaml`（全局维度、行为锚点、红线、`Unknown` 协议）；
-  2. **参数化 Fixture 现场层（`fixtures.py`）**：`@register_fixture` + `with apply_fixture(...)` 上下文自动注入慢查询/超时等故障现场并 100% 还原；
-  3. **执行器层（`runner.py`）**：支持 `ComponentRunner`（`0.18s` 零成本快测）与 `AgentE2ERunner`（独立内存 Checkpointer/Store 真实驱动 Agent，采集 `output / trace / outcome` 三层证据）；支持外部数仓休眠时 1.2s 自动降级本地内存引擎；
-  4. **插件化评委层（`graders.py`）**：6 类算法评委（Schema-Map 召回与连通、Gold SQL 实库核验、安全门禁、`SqlExecutionGrader` 数值 `EX`、`TraceGrader`、`RouteGrader`）+ 结构化二分类 `LLMJudgeGrader`；
-  5. **快照与回归对比层（`run_eval.py`）**：自动记录 `git_sha`、`effective_damping`、`pass@k` 与 `pass^k`，支持 `--compare` 一键输出消融涨跌与回归告警。
-* **实测消融结果（PageRank `damping` 调优，`0.85 → 0.65`）**：
-  * 有效评测通过率：**`83.3% → 100.0% (+16.7%)`**；
-  * Schema 全表命中率：**`81.2% → 100.0% (+18.8%)`**（平均召回率 **`92.7% → 100.0%`**），修复 3 条紧凑预算与多跳异名外键漏表 Bad Case，**0 回归退化**。
+* **5 层解耦评测架构（`src/test/evals/`，原生接入 LangSmith `Datasets & Experiments`）**：
+  1. **声明式配置层**：`dataset.jsonl`（30 条八桶黄金集：覆盖高频主路径、模糊反问边界、历史真坑、工具/慢查询异常、高危安全红线、高管简报语气、开放归因分析与 HITL 审批中断）+ `rubrics/bi_agent.yaml`（全局维度、行为锚点、红线、`Unknown` 协议）；
+  2. **参数化 Fixture 现场层（`fixtures.py`）**：`@register_fixture` + `with apply_fixture(...)` 上下文自动注入慢查询/执行超时等故障现场并 100% 还原；
+  3. **执行器层（`runner.py`）**：支持 `ComponentRunner`（零 LLM 成本秒级快测）与 `AgentE2ERunner`（独立内存 Checkpointer/Store 真实驱动 Agent，采集 `output / trace / outcome` 三层证据）；支持外部数仓休眠时 1.2s 自动降级本地内存引擎；
+  4. **插件化评委层（`graders.py`）**：7 类算法评委（Schema-Map 召回与连通、Gold SQL 实库核验、安全门禁、`SqlExecutionGrader` 数值 `EX`、`TraceGrader`、`HitlGrader`、`RouteGrader`）+ 结构化二分类 `LLMJudgeGrader`；
+  5. **快照与回归对比层（`run_eval.py`）**：自动同步 LangSmith Experiment 看板并落盘本地 JSON（含 `git_sha`、`effective_damping`、`pass@k` 与 `pass^k`），支持 `--compare` 一键输出消融涨跌与回归告警。
+* **18 表企业数仓 × 30 题实测消融飞轮（`Top-5 / 18 表 = 27.8%` 严格筛选率）**：
+  * `baseline_damping_085`（`damping=0.85` + 无权补桥）：有效通过率 **`72.0%`**（全表命中率 **`69.6%`**）；
+  * `v1_current`（`damping=0.65` + 无权补桥）：有效通过率 **`92.0% (+20.0%)`**（全表命中率 **`91.3%`**）；
+  * `v2_weighted_bridge`（`damping=0.65` + 多源带权补桥 + 细粒度词根对齐）：有效通过率 **`100.0% (25/25, 较基线 +28.0%)`**，Schema 全表命中率 **`100.0% (+30.4%)`**，修复全部 7 道多跳跨域与严苛预算 Bad Case，**0 回归退化**。
 
 ---
 
@@ -69,7 +70,7 @@ DataMind-Harness 面向复杂多表企业数仓的 NL2SQL 取数、统计归因�
 | 组件 | 定位与职责 | 本地自动降级策略 |
 | :--- | :--- | :--- |
 | **MongoDB** | Agent 控制面：`checkpoints`（多轮状态与 HITL 中断现场）、`langgraph_store`（三层记忆与自定义技能）、`display_messages`、`conversations`、`harness_traces` | E2E 离线评测自动切换 `InMemorySaver` + `InMemoryStore` |
-| **PostgreSQL 16** | 企业业务数仓源库（8 张表，初始化脚本见 `src/agent/clients/init_warehouse.sql`） | 离线时自动无缝降级至 DuckDB 内置 8 张业务表 |
+| **PostgreSQL 16** | 企业业务数仓源库（18 张表，含 2 张无外键异名孤岛表，脚本见 `src/agent/clients/init_warehouse.sql`） | 离线时自动无缝降级至 DuckDB 内置 18 张业务表 |
 | **Qdrant** | 向量检索引擎：`datamind_table_cards`（表画像名片）与 `datamind_golden_sqls`（黄金 SQL 样本） | 未配置远程地址或离线时自动切换 `Qdrant(:memory:)` / 内置余弦引擎 |
 | **DuckDB** | 进程内向量化 OLAP 引擎，支持 `ATTACH` 零拷贝直查 PG | 无 `duckdb` 包时降级至内存 SQLite |
 | **Redis 7** | SQL SHA256 结果缓存、Schema 拓扑缓存、重任务异步队列 | 离线时自动降级至线程安全内存 TTL 缓存 |
@@ -97,7 +98,7 @@ DataMind-Harness/
     │   │   ├── schema_map.py                  # 两阶段 Schema-Map 血缘骨架引擎（含表画像与列采样）
     │   │   ├── qdrant_client.py               # Qdrant 双集合向量检索与离线哈希/Embedding 编码器
     │   │   ├── schema_lineage.yaml            # 自演进数仓语义层血缘、表画像与 Golden SQL 契约
-    │   │   ├── init_warehouse.sql             # PostgreSQL 16 企业数仓 8 表建表与种子数据脚本
+    │   │   ├── init_warehouse.sql             # PostgreSQL 16 企业数仓 18 表建表与种子数据脚本
     │   │   ├── postgres_client.py             # PostgreSQL 元数据内省、EXPLAIN 与只读查询客户端
     │   │   ├── duckdb_client.py               # DuckDB 向量化 OLAP 引擎（支持 PG 零拷贝 ATTACH）
     │   │   └── redis_client.py                # Redis 缓存与异步队列客户端
@@ -122,16 +123,16 @@ DataMind-Harness/
     ├── skills/analytics/metric-attribution/   # 核心指标波动拆解与归因分析 Skill
     └── test/
         ├── conftest.py                        # 全局 pytest 懒加载 Fixture
-        ├── unit/                              # 纯逻辑单元测试（16 项，0 外部依赖：并发双检锁 / SQL 门禁 / Schema-Map / Eval 契约）
+        ├── unit/                              # 纯逻辑单元测试（18 项，0 外部依赖：并发双检锁 / SQL 门禁 / Schema-Map 带权选桥 / Eval 契约）
         ├── integration/                       # 真实 PG16 + Redis + Qdrant 基础设施集成测试
-        └── evals/                             # 工业级 5 层解耦 AI Agent Eval 评测体系
-            ├── dataset.jsonl                  # 20 条五桶黄金评测集
+        └── evals/                             # 工业级 5 层解耦 AI Agent Eval 评测体系（对接 LangSmith Experiments）
+            ├── dataset.jsonl                  # 30 条八桶黄金评测集
             ├── rubrics/bi_agent.yaml          # 全局 Rubric 与红线协议
             ├── models.py                      # EvalCase / TrialRecord / GradeResult / CaseResult
             ├── fixtures.py                    # 参数化故障现场注册表
             ├── runner.py                      # ComponentRunner & AgentE2ERunner
-            ├── graders.py                     # 6 类算法评委 + LLMJudgeGrader
-            ├── run_eval.py                    # CLI 评测总入口、快照落盘与 --compare 对比
+            ├── graders.py                     # 7 类算法评委 + LLMJudgeGrader
+            ├── run_eval.py                    # CLI 评测总入口、LangSmith 同步、快照落盘与 --compare 对比
             └── results/                       # 实验快照 JSON 归档目录
 ```
 
@@ -148,7 +149,7 @@ python -m venv .venv
 Copy-Item .env.example .env
 ```
 
-（若使用外部 PostgreSQL 16 数仓，可执行 `src/agent/clients/init_warehouse.sql` 初始化 8 张业务表；未启动外部 PG / Redis / Qdrant / Docker 时均可自动降级本地运行。）
+（若使用外部 PostgreSQL 16 数仓，可执行 `src/agent/clients/init_warehouse.sql` 初始化 18 张业务表；未启动外部 PG / Redis / Qdrant / Docker 时均可自动降级本地运行。）
 
 ### 2. 启动 FastAPI 服务
 ```powershell
@@ -165,10 +166,10 @@ Copy-Item .env.example .env
 # 2. 运行真实数据库与向量库集成测试（需启动 PG / Redis / Qdrant）
 .\.venv\Scripts\pytest src/test/integration -v
 
-# 3. 运行组件级 AI Eval 快测与 PageRank damping 消融对比（0 LLM 费用，亚秒级完成）
+# 3. 运行组件级 AI Eval 快测与消融对比（0 LLM 费用，自动同步 LangSmith Experiments）
 .\.venv\Scripts\python.exe src/test/evals/run_eval.py --name baseline_damping_085 --damping 0.85
-.\.venv\Scripts\python.exe src/test/evals/run_eval.py --name v1_current
-.\.venv\Scripts\python.exe src/test/evals/run_eval.py --compare src/test/evals/results/baseline_damping_085.json src/test/evals/results/v1_current.json
+.\.venv\Scripts\python.exe src/test/evals/run_eval.py --name v2_weighted_bridge
+.\.venv\Scripts\python.exe src/test/evals/run_eval.py --compare src/test/evals/results/baseline_damping_085.json src/test/evals/results/v2_weighted_bridge.json
 
 # 4. 运行端到端真实 Agent + SQL EX + LLM-as-a-Judge 评测（需在 .env 配置 LLM_API_KEY）
 .\.venv\Scripts\python.exe src/test/evals/run_eval.py --e2e --cases eval_001,eval_011,eval_017 --name e2e_smoke

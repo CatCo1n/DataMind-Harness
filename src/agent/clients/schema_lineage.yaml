@@ -94,6 +94,134 @@ relationships:
   verified_count: 3
   inclusion_ratio: 1.0
   last_verified_at: '2026-11-22T15:33:19'
+- left_table: dim_warehouses
+  left_col: warehouse_id
+  right_table: fact_shipments
+  right_col: warehouse_id
+  source: physical_fk
+  verified_count: 3
+  inclusion_ratio: 1.0
+  last_verified_at: '2026-12-24T20:38:00'
+- left_table: dim_carriers
+  left_col: carrier_id
+  right_table: fact_shipments
+  right_col: carrier_id
+  source: physical_fk
+  verified_count: 3
+  inclusion_ratio: 1.0
+  last_verified_at: '2026-12-24T20:38:00'
+- left_table: fact_orders
+  left_col: order_id
+  right_table: fact_shipments
+  right_col: order_id
+  source: physical_fk
+  verified_count: 3
+  inclusion_ratio: 1.0
+  last_verified_at: '2026-12-24T20:38:00'
+- left_table: dim_suppliers
+  left_col: supplier_id
+  right_table: fact_purchase_orders
+  right_col: supplier_id
+  source: physical_fk
+  verified_count: 3
+  inclusion_ratio: 1.0
+  last_verified_at: '2026-12-24T20:38:00'
+- left_table: dim_products
+  left_col: product_id
+  right_table: fact_purchase_orders
+  right_col: product_id
+  source: physical_fk
+  verified_count: 3
+  inclusion_ratio: 1.0
+  last_verified_at: '2026-12-24T20:38:00'
+- left_table: dim_warehouses
+  left_col: warehouse_id
+  right_table: fact_purchase_orders
+  right_col: warehouse_id
+  source: physical_fk
+  verified_count: 3
+  inclusion_ratio: 1.0
+  last_verified_at: '2026-12-24T20:38:00'
+- left_table: fact_ap_settlements
+  left_col: po_id
+  right_table: fact_purchase_orders
+  right_col: po_id
+  source: physical_fk
+  verified_count: 3
+  inclusion_ratio: 1.0
+  last_verified_at: '2026-12-24T20:38:00'
+- left_table: dim_suppliers
+  left_col: supplier_id
+  right_table: fact_ap_settlements
+  right_col: supplier_id
+  source: physical_fk
+  verified_count: 3
+  inclusion_ratio: 1.0
+  last_verified_at: '2026-12-24T20:38:00'
+- left_table: dim_campaigns
+  left_col: campaign_id
+  right_table: fact_order_promotions
+  right_col: campaign_id
+  source: physical_fk
+  verified_count: 3
+  inclusion_ratio: 1.0
+  last_verified_at: '2026-12-24T20:38:00'
+- left_table: fact_order_promotions
+  left_col: order_id
+  right_table: fact_orders
+  right_col: order_id
+  source: physical_fk
+  verified_count: 3
+  inclusion_ratio: 1.0
+  last_verified_at: '2026-12-24T20:38:00'
+- left_table: fact_ar_invoices
+  left_col: order_id
+  right_table: fact_orders
+  right_col: order_id
+  source: physical_fk
+  verified_count: 3
+  inclusion_ratio: 1.0
+  last_verified_at: '2026-12-24T20:38:00'
+- left_table: dim_customers
+  left_col: customer_id
+  right_table: fact_ar_invoices
+  right_col: customer_id
+  source: physical_fk
+  verified_count: 3
+  inclusion_ratio: 1.0
+  last_verified_at: '2026-12-24T20:38:00'
+- left_table: fact_returns
+  left_col: return_id
+  right_table: fact_service_tickets
+  right_col: return_id
+  source: physical_fk
+  verified_count: 3
+  inclusion_ratio: 1.0
+  last_verified_at: '2026-12-24T20:38:00'
+- left_table: dim_customers
+  left_col: customer_id
+  right_table: fact_service_tickets
+  right_col: customer_id
+  source: physical_fk
+  verified_count: 3
+  inclusion_ratio: 1.0
+  last_verified_at: '2026-12-24T20:38:00'
+- left_table: dim_products
+  left_col: product_id
+  right_table: fact_equipment_telemetry
+  right_col: part_ref_id
+  source: inclusion_llm_verified
+  verified_count: 2
+  inclusion_ratio: 1.0
+  last_verified_at: '2026-12-24T20:38:00'
+- left_table: dim_customers
+  left_col: customer_id
+  right_table: fact_equipment_telemetry
+  right_col: client_code
+  source: inclusion_llm_verified
+  verified_count: 2
+  inclusion_ratio: 1.0
+  last_verified_at: '2026-12-24T20:38:00'
 table_profiles:
   dim_customers:
     business_description: 客户主数据维度表，记录企业客户所属大区、城市、VIP等级与联系方式
@@ -230,8 +358,10 @@ table_profiles:
     synonyms:
     - 订单明细
     - 明细行
+    - 明细
     - 毛利
     - 利润
+    - 赚钱
     - 赚了多少钱
     - 盈利
     - 净利
@@ -314,6 +444,223 @@ table_profiles:
       claim_status:
       - settled
       - pending
+  dim_warehouses:
+    business_description: 物理仓库与区域分拨中心主数据表，记录各仓库编码、库容面积及RDC总仓/FDC前置仓等级
+    synonyms:
+    - 物理仓库
+    - 分拨中心
+    - 发货仓
+    - 库房
+    - 库容
+    - 总仓
+    - 前置仓
+    column_glossary:
+      warehouse_id: 仓库唯一主键
+      warehouse_code: 仓库编码
+      warehouse_name: 仓库与分拨中心名称
+      capacity_sqm: 库房仓储面积
+      tier_level: 分拨中心层级
+    column_samples:
+      warehouse_name:
+      - 上海嘉定智能总仓
+      - 深圳宝安华南分拨仓
+      - 天津武清华北前置仓
+      tier_level:
+      - RDC
+      - FDC
+  dim_carriers:
+    business_description: 第三方物流承运商维度表，记录快递快运公司、干线/航空运输方式与历史准时妥投率
+    synonyms:
+    - 承运商
+    - 物流公司
+    - 快递
+    - 快运
+    - 货运公司
+    - 准时妥投率
+    - 运输方式
+    column_glossary:
+      carrier_id: 承运商主键
+      carrier_name: 物流承运商名称
+      transport_mode: 运输方式
+      on_time_rate: 历史准时妥投率
+      carrier_status: 承运商合作状态
+    column_samples:
+      carrier_name:
+      - 顺丰快运工业专线
+      - 德邦重货干线物流
+      - 安能零担货运
+      transport_mode:
+      - 航空特快
+      - 干线整车
+      - 零担快运
+  fact_shipments:
+    business_description: 物流发运与妥投履约事实表，记录运单发货仓、承运商、在途妥投天数、实际干线费与运输延误状态
+    synonyms:
+    - 运单
+    - 发运
+    - 物流履约
+    - 妥投
+    - 运输延误
+    - 物流延误
+    - 在途天数
+    - 干线费
+    column_glossary:
+      shipment_id: 运单主键
+      ship_date: 出库发运日期
+      delivery_days: 实际在途妥投天数
+      actual_freight: 实际结算干线运费
+      shipment_status: 运单履约状态
+    column_samples:
+      shipment_status:
+      - delivered
+      - delayed
+      - in_transit
+  fact_purchase_orders:
+    business_description: 供应链采购补货合同单事实表，记录向供应商下达的补货数量、采购合同金额与收货入库状态
+    synonyms:
+    - 采购单
+    - 采购合同
+    - 补货单
+    - 采购补货
+    - 采购金额
+    - 采购入库
+    column_glossary:
+      po_id: 采购单主键
+      po_no: 采购合同编号
+      po_date: 采购下单日期
+      ordered_qty: 采购补货数量
+      po_amount: 采购合同总金额
+      po_status: 采购单执行状态
+    column_samples:
+      po_status:
+      - received
+      - in_production
+  fact_ap_settlements:
+    business_description: 财务应付账款(AP)供应商货款结算事实表，记录实付打款金额、账期质检扣减抵扣额与待审核结算状态
+    synonyms:
+    - 应付账款
+    - 应付结算
+    - 货款结算
+    - 供应商打款
+    - 质检抵扣
+    - 待审核结算
+    column_glossary:
+      settlement_id: 应付结算单主键
+      settle_date: 财务结算日期
+      settled_amount: 实际打款结算金额
+      deduction_amount: 账期质检抵扣额
+      settle_status: 结算审核状态
+    column_samples:
+      settle_status:
+      - completed
+      - pending_audit
+  dim_campaigns:
+    business_description: 市场营销与大客户促销活动维度表，记录工博会/复购激励等投放渠道、活动预算与起止日期
+    synonyms:
+    - 营销活动
+    - 促销活动
+    - 投放渠道
+    - 活动预算
+    - 工博会
+    - 获客活动
+    column_glossary:
+      campaign_id: 营销活动主键
+      campaign_name: 营销活动名称
+      channel: 获客投放渠道
+      budget_amount: 活动总预算
+    column_samples:
+      campaign_name:
+      - 秋季工博会精密制造专场
+      - Q4战略大客户年度框采激励
+      - 华东老客户备件复购补贴
+      channel:
+      - 工业工博会
+      - 大客户直拓
+      - 老客复购激励
+  fact_order_promotions:
+    business_description: 订单营销活动归因与优惠券立减补贴核销事实表，记录核销券码与活动补贴金额
+    synonyms:
+    - 优惠券
+    - 促销核销
+    - 营销补贴
+    - 活动归因
+    - 补贴金额
+    - 券码
+    column_glossary:
+      promo_id: 核销记录主键
+      coupon_code: 优惠券批次码
+      subsidy_amount: 活动立减补贴额
+    column_samples:
+      coupon_code:
+      - CIIF-2000
+      - KA-4500
+      - REP-3200
+  fact_ar_invoices:
+    business_description: 财务应收账款(AR)增值税发票与客户回款账期事实表，记录开票含税额、已回款实收额与逾期欠款状态
+    synonyms:
+    - 应收账款
+    - 增值税发票
+    - 开票
+    - 回款
+    - 逾期欠款
+    - 账期逾期
+    - 未回款
+    column_glossary:
+      invoice_id: 发票主键
+      invoice_no: 增值税发票号
+      billing_date: 开票日期
+      billed_amount: 发票应收含税额
+      paid_amount: 已回款实收额
+      invoice_status: 发票回款状态
+    column_samples:
+      invoice_status:
+      - paid
+      - partial
+      - overdue
+  fact_service_tickets:
+    business_description: 售后技术支持工单与现场工程师派工维保事实表，记录P1/P2故障等级、SLA闭环耗时与现场维修工时费
+    synonyms:
+    - 售后工单
+    - 维保工单
+    - 现场派工
+    - SLA耗时
+    - 维修工时费
+    - 报修工单
+    column_glossary:
+      ticket_id: 售后工单主键
+      severity: 故障严重等级
+      sla_hours: SLA闭环耗时小时数
+      repair_cost: 现场维保费用
+      ticket_status: 工单闭环状态
+    column_samples:
+      severity:
+      - P1
+      - P2
+      ticket_status:
+      - closed
+      - open
+  fact_equipment_telemetry:
+    business_description: 工业设备IoT传感器遥测异常告警孤岛事实表，通过异名字段 part_ref_id 与 client_code 记录现场过热预警、高频谐振与峰值温度振动值
+    synonyms:
+    - 传感器告警
+    - 设备遥测
+    - IoT遥测
+    - 过热预警
+    - 高频谐振
+    - 峰值温度
+    - 振动异常
+    column_glossary:
+      telemetry_id: 遥测告警主键
+      part_ref_id: 异名关联零部件ID(对应 dim_products.product_id)
+      client_code: 异名关联客户ID(对应 dim_customers.customer_id)
+      alarm_type: 传感器告警类型
+      peak_temp_c: 峰值工作温度摄氏度
+      vibration_mm_s: 振动速度有效值
+    column_samples:
+      alarm_type:
+      - 过热预警
+      - 油压跌落
+      - 高频谐振
 golden_sql_seed:
 - question: 统计各区域客户的订单销售总额(GMV)与退货退款金额
   sql: 'SELECT c.region, SUM(o.gross_amount) AS total_sales, SUM(r.refund_amount)
@@ -379,6 +726,26 @@ golden_sql_seed:
   - dim_suppliers
   - fact_orders
   - fact_quality_claims
+- question: 查询物流运输延误运单的发货仓库、承运商与关联订单号
+  sql: 'SELECT w.warehouse_name, cr.carrier_name, o.order_no, sh.delivery_days, sh.actual_freight
+    FROM fact_shipments sh
+    JOIN dim_warehouses w ON sh.warehouse_id = w.warehouse_id
+    JOIN dim_carriers cr ON sh.carrier_id = cr.carrier_id
+    JOIN fact_orders o ON sh.order_id = o.order_id
+    WHERE sh.shipment_status = ''delayed'''
+  tables:
+  - dim_carriers
+  - dim_warehouses
+  - fact_orders
+  - fact_shipments
+- question: 查询应收账款发票逾期或部分回款的客户名称与未回款欠款金额
+  sql: 'SELECT c.customer_name, ar.invoice_no, (ar.billed_amount - ar.paid_amount) AS unpaid_amt
+    FROM fact_ar_invoices ar
+    JOIN dim_customers c ON ar.customer_id = c.customer_id
+    WHERE ar.invoice_status IN (''overdue'', ''partial'')'
+  tables:
+  - dim_customers
+  - fact_ar_invoices
 - question: ''
   sql: SELECT SUM(gross_amount) AS gmv FROM fact_orders
   tables:

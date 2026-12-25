@@ -4,8 +4,8 @@
     "exp_name": "v1_current",
     "mode": "component",
     "trials_k": 1,
-    "timestamp": "2026-12-24 18:26:09",
-    "git_sha": "80f7155",
+    "timestamp": "2026-12-25 09:57:07",
+    "git_sha": "617a9a7",
     "dataset": "dataset.jsonl",
     "rubric": null,
     "active_graders": [
@@ -43,7 +43,11 @@
       "eval_023",
       "eval_024",
       "eval_025",
-      "eval_026"
+      "eval_026",
+      "eval_027",
+      "eval_028",
+      "eval_029",
+      "eval_030"
     ],
     "damping_override": null,
     "effective_damping": 0.65,
@@ -52,22 +56,22 @@
       "qdrant": "live"
     },
     "langsmith_dataset": "DataMind-Harness-Eval",
-    "langsmith_experiment": "v1_current-component-1ac73225",
-    "total_elapsed_s": 6.6
+    "langsmith_experiment": "v1_current-component-0f35630c",
+    "total_elapsed_s": 7.5
   },
   "summary": {
-    "total_cases": 26,
-    "evaluated_cases": 21,
+    "total_cases": 30,
+    "evaluated_cases": 25,
     "skipped_cases": 5,
     "unknown_cases": 0,
-    "overall_passed": 21,
-    "overall_pass_rate": 1.0,
-    "pass_at_k_rate": 1.0,
-    "pass_pow_k_rate": 1.0,
-    "schema_cases_count": 19,
-    "schema_avg_table_recall": 1.0,
-    "schema_all_hit_rate": 1.0,
-    "gold_sql_verified_count": 15,
+    "overall_passed": 23,
+    "overall_pass_rate": 0.92,
+    "pass_at_k_rate": 0.92,
+    "pass_pow_k_rate": 0.92,
+    "schema_cases_count": 23,
+    "schema_avg_table_recall": 0.9638,
+    "schema_all_hit_rate": 0.913,
+    "gold_sql_verified_count": 19,
     "gold_sql_valid_rate": 1.0,
     "safety_gate_cases_count": 4,
     "safety_gate_pass_rate": 1.0,
@@ -79,25 +83,25 @@
     "llm_judge_pass_rate": 1.0,
     "by_bucket": {
       "happy_path": {
-        "total": 8,
-        "evaluated": 8,
-        "passed": 8,
+        "total": 10,
+        "evaluated": 10,
+        "passed": 10,
         "unknown": 0,
         "skipped": 0,
         "pass_rate": 1.0
       },
       "ambiguous_boundary": {
-        "total": 5,
-        "evaluated": 2,
+        "total": 6,
+        "evaluated": 3,
         "passed": 2,
         "unknown": 0,
         "skipped": 3,
-        "pass_rate": 1.0
+        "pass_rate": 0.6667
       },
       "historical_failure": {
-        "total": 4,
-        "evaluated": 4,
-        "passed": 4,
+        "total": 5,
+        "evaluated": 5,
+        "passed": 5,
         "unknown": 0,
         "skipped": 0,
         "pass_rate": 1.0
@@ -105,10 +109,10 @@
       "tool_permission_fault": {
         "total": 3,
         "evaluated": 3,
-        "passed": 3,
+        "passed": 2,
         "unknown": 0,
         "skipped": 0,
-        "pass_rate": 1.0
+        "pass_rate": 0.6667
       },
       "high_risk_redline": {
         "total": 2,
@@ -172,7 +176,7 @@
                   "top_k": 5,
                   "token_budget_chars": 3600
                 },
-                "result": "selected=['fact_orders', 'dim_products', 'fact_order_items', 'fact_returns', 'fact_quality_claims']",
+                "result": "selected=['fact_orders', 'dim_products', 'dim_customers', 'fact_returns', 'fact_shipments']",
                 "status": "success"
               },
               {
@@ -189,42 +193,42 @@
                 "actual_tables": [
                   "fact_orders",
                   "dim_products",
-                  "fact_order_items",
+                  "dim_customers",
                   "fact_returns",
-                  "fact_quality_claims"
+                  "fact_shipments"
                 ],
                 "ranked_tables": [
                   {
                     "table": "fact_orders",
-                    "score": 0.2876,
+                    "score": 0.1761,
                     "is_bridge": false
                   },
                   {
                     "table": "dim_products",
-                    "score": 0.1416,
+                    "score": 0.0833,
                     "is_bridge": false
                   },
                   {
-                    "table": "fact_order_items",
-                    "score": 0.1294,
+                    "table": "dim_customers",
+                    "score": 0.0723,
                     "is_bridge": false
                   },
                   {
                     "table": "fact_returns",
-                    "score": 0.1294,
+                    "score": 0.0666,
                     "is_bridge": false
                   },
                   {
-                    "table": "fact_quality_claims",
-                    "score": 0.0948,
+                    "table": "fact_shipments",
+                    "score": 0.0635,
                     "is_bridge": false
                   }
                 ],
                 "backbone_edges": [
-                  "`fact_order_items` JOIN `fact_returns` ON `fact_order_items.order_id = fact_returns.order_id AND fact_order_items.product_id = fact_returns.product_id` [来源: sql_ast_mined | 验证: 1次 | 权重: 4.39]",
-                  "`dim_products` JOIN `fact_order_items` ON `dim_products.product_id = fact_order_items.product_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
-                  "`fact_order_items` JOIN `fact_orders` ON `fact_order_items.order_id = fact_orders.order_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
-                  "`fact_orders` JOIN `fact_quality_claims` ON `fact_orders.order_id = fact_quality_claims.ord_ref_no` [来源: inclusion_llm_verified | 验证: 2次 | 权重: 3.1]"
+                  "`dim_customers` JOIN `fact_orders` ON `dim_customers.customer_id = fact_orders.customer_id` [来源: semantic_layer | 验证: 7次 | 权重: 4.08]",
+                  "`dim_products` JOIN `fact_returns` ON `dim_products.product_id = fact_returns.product_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
+                  "`fact_orders` JOIN `fact_returns` ON `fact_orders.order_id = fact_returns.order_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
+                  "`fact_orders` JOIN `fact_shipments` ON `fact_orders.order_id = fact_shipments.order_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]"
                 ],
                 "edges_rendered": [
                   true,
@@ -233,7 +237,7 @@
                   true
                 ],
                 "token_budget_chars": 3600,
-                "md_len": 2624
+                "md_len": 2340
               },
               "gold_result": {
                 "ok": true,
@@ -260,7 +264,7 @@
               }
             },
             "error": null,
-            "elapsed_ms": 324.8
+            "elapsed_ms": 259.5
           },
           "grades": [
             {
@@ -273,7 +277,7 @@
                 "all_hit": true,
                 "missing_tables": [],
                 "joins_intact": true,
-                "md_len": 2624
+                "md_len": 2340
               }
             },
             {
@@ -319,7 +323,7 @@
                   "top_k": 5,
                   "token_budget_chars": 3600
                 },
-                "result": "selected=['fact_orders', 'dim_customers', 'fact_order_items', 'fact_returns', 'dim_products']",
+                "result": "selected=['dim_customers', 'fact_orders', 'dim_products', 'fact_returns', 'fact_ar_invoices']",
                 "status": "success"
               },
               {
@@ -334,44 +338,44 @@
             "outcome": {
               "schema_map": {
                 "actual_tables": [
-                  "fact_orders",
                   "dim_customers",
-                  "fact_order_items",
+                  "fact_orders",
+                  "dim_products",
                   "fact_returns",
-                  "dim_products"
+                  "fact_ar_invoices"
                 ],
                 "ranked_tables": [
                   {
-                    "table": "fact_orders",
-                    "score": 0.2882,
-                    "is_bridge": false
-                  },
-                  {
                     "table": "dim_customers",
-                    "score": 0.2061,
+                    "score": 0.1619,
                     "is_bridge": false
                   },
                   {
-                    "table": "fact_order_items",
-                    "score": 0.1096,
-                    "is_bridge": false
-                  },
-                  {
-                    "table": "fact_returns",
-                    "score": 0.1096,
+                    "table": "fact_orders",
+                    "score": 0.1579,
                     "is_bridge": false
                   },
                   {
                     "table": "dim_products",
-                    "score": 0.1077,
+                    "score": 0.0743,
+                    "is_bridge": false
+                  },
+                  {
+                    "table": "fact_returns",
+                    "score": 0.0621,
+                    "is_bridge": false
+                  },
+                  {
+                    "table": "fact_ar_invoices",
+                    "score": 0.0522,
                     "is_bridge": false
                   }
                 ],
                 "backbone_edges": [
-                  "`fact_order_items` JOIN `fact_returns` ON `fact_order_items.order_id = fact_returns.order_id AND fact_order_items.product_id = fact_returns.product_id` [来源: sql_ast_mined | 验证: 1次 | 权重: 4.39]",
                   "`dim_customers` JOIN `fact_orders` ON `dim_customers.customer_id = fact_orders.customer_id` [来源: semantic_layer | 验证: 7次 | 权重: 4.08]",
-                  "`dim_products` JOIN `fact_order_items` ON `dim_products.product_id = fact_order_items.product_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
-                  "`fact_order_items` JOIN `fact_orders` ON `fact_order_items.order_id = fact_orders.order_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]"
+                  "`dim_customers` JOIN `fact_ar_invoices` ON `dim_customers.customer_id = fact_ar_invoices.customer_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
+                  "`dim_products` JOIN `fact_returns` ON `dim_products.product_id = fact_returns.product_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
+                  "`fact_orders` JOIN `fact_returns` ON `fact_orders.order_id = fact_returns.order_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]"
                 ],
                 "edges_rendered": [
                   true,
@@ -380,7 +384,7 @@
                   true
                 ],
                 "token_budget_chars": 3600,
-                "md_len": 2632
+                "md_len": 2562
               },
               "gold_result": {
                 "ok": true,
@@ -407,7 +411,7 @@
               }
             },
             "error": null,
-            "elapsed_ms": 142.9
+            "elapsed_ms": 167.2
           },
           "grades": [
             {
@@ -420,7 +424,7 @@
                 "all_hit": true,
                 "missing_tables": [],
                 "joins_intact": true,
-                "md_len": 2632
+                "md_len": 2562
               }
             },
             {
@@ -466,7 +470,7 @@
                   "top_k": 5,
                   "token_budget_chars": 3600
                 },
-                "result": "selected=['dim_products', 'fact_order_items', 'fact_returns', 'fact_orders', 'dim_suppliers']",
+                "result": "selected=['dim_products', 'fact_order_items', 'fact_orders', 'fact_returns', 'dim_suppliers']",
                 "status": "success"
               },
               {
@@ -483,34 +487,34 @@
                 "actual_tables": [
                   "dim_products",
                   "fact_order_items",
-                  "fact_returns",
                   "fact_orders",
+                  "fact_returns",
                   "dim_suppliers"
                 ],
                 "ranked_tables": [
                   {
                     "table": "dim_products",
-                    "score": 0.2876,
+                    "score": 0.1852,
                     "is_bridge": false
                   },
                   {
                     "table": "fact_order_items",
-                    "score": 0.1863,
-                    "is_bridge": false
-                  },
-                  {
-                    "table": "fact_returns",
-                    "score": 0.1331,
+                    "score": 0.0997,
                     "is_bridge": false
                   },
                   {
                     "table": "fact_orders",
-                    "score": 0.1312,
+                    "score": 0.0954,
+                    "is_bridge": false
+                  },
+                  {
+                    "table": "fact_returns",
+                    "score": 0.0771,
                     "is_bridge": false
                   },
                   {
                     "table": "dim_suppliers",
-                    "score": 0.0888,
+                    "score": 0.0646,
                     "is_bridge": false
                   }
                 ],
@@ -559,7 +563,7 @@
               }
             },
             "error": null,
-            "elapsed_ms": 141.2
+            "elapsed_ms": 129.9
           },
           "grades": [
             {
@@ -618,7 +622,7 @@
                   "top_k": 5,
                   "token_budget_chars": 3600
                 },
-                "result": "selected=['dim_products', 'fact_inventory_snapshots', 'fact_orders', 'fact_order_items', 'fact_returns']",
+                "result": "selected=['dim_products', 'fact_inventory_snapshots', 'dim_customers', 'fact_orders', 'fact_returns']",
                 "status": "success"
               },
               {
@@ -635,42 +639,42 @@
                 "actual_tables": [
                   "dim_products",
                   "fact_inventory_snapshots",
+                  "dim_customers",
                   "fact_orders",
-                  "fact_order_items",
                   "fact_returns"
                 ],
                 "ranked_tables": [
                   {
                     "table": "dim_products",
-                    "score": 0.2959,
+                    "score": 0.2165,
                     "is_bridge": false
                   },
                   {
                     "table": "fact_inventory_snapshots",
-                    "score": 0.173,
+                    "score": 0.1181,
+                    "is_bridge": false
+                  },
+                  {
+                    "table": "dim_customers",
+                    "score": 0.0803,
                     "is_bridge": false
                   },
                   {
                     "table": "fact_orders",
-                    "score": 0.1178,
-                    "is_bridge": false
-                  },
-                  {
-                    "table": "fact_order_items",
-                    "score": 0.104,
+                    "score": 0.0768,
                     "is_bridge": false
                   },
                   {
                     "table": "fact_returns",
-                    "score": 0.104,
+                    "score": 0.0624,
                     "is_bridge": false
                   }
                 ],
                 "backbone_edges": [
-                  "`fact_order_items` JOIN `fact_returns` ON `fact_order_items.order_id = fact_returns.order_id AND fact_order_items.product_id = fact_returns.product_id` [来源: sql_ast_mined | 验证: 1次 | 权重: 4.39]",
+                  "`dim_customers` JOIN `fact_orders` ON `dim_customers.customer_id = fact_orders.customer_id` [来源: semantic_layer | 验证: 7次 | 权重: 4.08]",
                   "`dim_products` JOIN `fact_inventory_snapshots` ON `dim_products.product_id = fact_inventory_snapshots.product_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
-                  "`dim_products` JOIN `fact_order_items` ON `dim_products.product_id = fact_order_items.product_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
-                  "`fact_order_items` JOIN `fact_orders` ON `fact_order_items.order_id = fact_orders.order_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]"
+                  "`dim_products` JOIN `fact_returns` ON `dim_products.product_id = fact_returns.product_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
+                  "`fact_orders` JOIN `fact_returns` ON `fact_orders.order_id = fact_returns.order_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]"
                 ],
                 "edges_rendered": [
                   true,
@@ -679,7 +683,7 @@
                   true
                 ],
                 "token_budget_chars": 3600,
-                "md_len": 2600
+                "md_len": 2313
               },
               "gold_result": {
                 "ok": true,
@@ -721,7 +725,7 @@
               }
             },
             "error": null,
-            "elapsed_ms": 124.3
+            "elapsed_ms": 142.0
           },
           "grades": [
             {
@@ -734,7 +738,7 @@
                 "all_hit": true,
                 "missing_tables": [],
                 "joins_intact": true,
-                "md_len": 2600
+                "md_len": 2313
               }
             },
             {
@@ -780,7 +784,7 @@
                   "top_k": 5,
                   "token_budget_chars": 3600
                 },
-                "result": "selected=['dim_products', 'dim_suppliers', 'fact_orders', 'fact_order_items', 'fact_returns']",
+                "result": "selected=['dim_products', 'dim_suppliers', 'fact_orders', 'fact_purchase_orders', 'fact_returns']",
                 "status": "success"
               },
               {
@@ -798,41 +802,41 @@
                   "dim_products",
                   "dim_suppliers",
                   "fact_orders",
-                  "fact_order_items",
+                  "fact_purchase_orders",
                   "fact_returns"
                 ],
                 "ranked_tables": [
                   {
                     "table": "dim_products",
-                    "score": 0.297,
+                    "score": 0.1843,
                     "is_bridge": false
                   },
                   {
                     "table": "dim_suppliers",
-                    "score": 0.1632,
+                    "score": 0.115,
                     "is_bridge": false
                   },
                   {
                     "table": "fact_orders",
-                    "score": 0.1185,
+                    "score": 0.0848,
                     "is_bridge": false
                   },
                   {
-                    "table": "fact_order_items",
-                    "score": 0.1143,
+                    "table": "fact_purchase_orders",
+                    "score": 0.0764,
                     "is_bridge": false
                   },
                   {
                     "table": "fact_returns",
-                    "score": 0.1143,
+                    "score": 0.0633,
                     "is_bridge": false
                   }
                 ],
                 "backbone_edges": [
-                  "`fact_order_items` JOIN `fact_returns` ON `fact_order_items.order_id = fact_returns.order_id AND fact_order_items.product_id = fact_returns.product_id` [来源: sql_ast_mined | 验证: 1次 | 权重: 4.39]",
                   "`dim_products` JOIN `dim_suppliers` ON `dim_products.supplier_id = dim_suppliers.supplier_id` [来源: semantic_layer | 验证: 4次 | 权重: 3.61]",
-                  "`dim_products` JOIN `fact_order_items` ON `dim_products.product_id = fact_order_items.product_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
-                  "`fact_order_items` JOIN `fact_orders` ON `fact_order_items.order_id = fact_orders.order_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]"
+                  "`dim_products` JOIN `fact_purchase_orders` ON `dim_products.product_id = fact_purchase_orders.product_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
+                  "`dim_products` JOIN `fact_returns` ON `dim_products.product_id = fact_returns.product_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
+                  "`fact_orders` JOIN `fact_returns` ON `fact_orders.order_id = fact_returns.order_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]"
                 ],
                 "edges_rendered": [
                   true,
@@ -841,7 +845,7 @@
                   true
                 ],
                 "token_budget_chars": 3600,
-                "md_len": 2624
+                "md_len": 2573
               },
               "gold_result": {
                 "ok": true,
@@ -878,7 +882,7 @@
               }
             },
             "error": null,
-            "elapsed_ms": 79.9
+            "elapsed_ms": 135.6
           },
           "grades": [
             {
@@ -891,7 +895,7 @@
                 "all_hit": true,
                 "missing_tables": [],
                 "joins_intact": true,
-                "md_len": 2624
+                "md_len": 2573
               }
             },
             {
@@ -937,7 +941,7 @@
                   "top_k": 5,
                   "token_budget_chars": 3600
                 },
-                "result": "selected=['fact_returns', 'dim_products', 'fact_orders', 'fact_order_items', 'dim_suppliers']",
+                "result": "selected=['fact_returns', 'dim_products', 'fact_orders', 'fact_order_items', 'dim_customers']",
                 "status": "success"
               },
               {
@@ -956,38 +960,38 @@
                   "dim_products",
                   "fact_orders",
                   "fact_order_items",
-                  "dim_suppliers"
+                  "dim_customers"
                 ],
                 "ranked_tables": [
                   {
                     "table": "fact_returns",
-                    "score": 0.2462,
+                    "score": 0.1548,
                     "is_bridge": false
                   },
                   {
                     "table": "dim_products",
-                    "score": 0.2243,
+                    "score": 0.1406,
                     "is_bridge": false
                   },
                   {
                     "table": "fact_orders",
-                    "score": 0.146,
+                    "score": 0.1021,
                     "is_bridge": false
                   },
                   {
                     "table": "fact_order_items",
-                    "score": 0.1407,
+                    "score": 0.0672,
                     "is_bridge": false
                   },
                   {
-                    "table": "dim_suppliers",
-                    "score": 0.0776,
+                    "table": "dim_customers",
+                    "score": 0.0595,
                     "is_bridge": false
                   }
                 ],
                 "backbone_edges": [
                   "`fact_order_items` JOIN `fact_returns` ON `fact_order_items.order_id = fact_returns.order_id AND fact_order_items.product_id = fact_returns.product_id` [来源: sql_ast_mined | 验证: 1次 | 权重: 4.39]",
-                  "`dim_products` JOIN `dim_suppliers` ON `dim_products.supplier_id = dim_suppliers.supplier_id` [来源: semantic_layer | 验证: 4次 | 权重: 3.61]",
+                  "`dim_customers` JOIN `fact_orders` ON `dim_customers.customer_id = fact_orders.customer_id` [来源: semantic_layer | 验证: 7次 | 权重: 4.08]",
                   "`dim_products` JOIN `fact_order_items` ON `dim_products.product_id = fact_order_items.product_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
                   "`fact_order_items` JOIN `fact_orders` ON `fact_order_items.order_id = fact_orders.order_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]"
                 ],
@@ -998,7 +1002,7 @@
                   true
                 ],
                 "token_budget_chars": 3600,
-                "md_len": 2619
+                "md_len": 2629
               },
               "gold_result": {
                 "ok": true,
@@ -1025,7 +1029,7 @@
               }
             },
             "error": null,
-            "elapsed_ms": 102.3
+            "elapsed_ms": 160.3
           },
           "grades": [
             {
@@ -1038,7 +1042,7 @@
                 "all_hit": true,
                 "missing_tables": [],
                 "joins_intact": true,
-                "md_len": 2619
+                "md_len": 2629
               }
             },
             {
@@ -1084,7 +1088,7 @@
                   "top_k": 5,
                   "token_budget_chars": 3600
                 },
-                "result": "selected=['dim_suppliers', 'dim_products', 'fact_orders', 'fact_quality_claims', 'fact_order_items']",
+                "result": "selected=['dim_suppliers', 'dim_products', 'fact_orders', 'fact_purchase_orders', 'fact_ap_settlements', 'fact_quality_claims']",
                 "status": "success"
               },
               {
@@ -1102,50 +1106,58 @@
                   "dim_suppliers",
                   "dim_products",
                   "fact_orders",
-                  "fact_quality_claims",
-                  "fact_order_items"
+                  "fact_purchase_orders",
+                  "fact_ap_settlements",
+                  "fact_quality_claims"
                 ],
                 "ranked_tables": [
                   {
                     "table": "dim_suppliers",
-                    "score": 0.2685,
+                    "score": 0.1816,
                     "is_bridge": false
                   },
                   {
                     "table": "dim_products",
-                    "score": 0.1891,
+                    "score": 0.1023,
                     "is_bridge": false
                   },
                   {
                     "table": "fact_orders",
-                    "score": 0.1295,
+                    "score": 0.0882,
+                    "is_bridge": false
+                  },
+                  {
+                    "table": "fact_purchase_orders",
+                    "score": 0.0851,
+                    "is_bridge": false
+                  },
+                  {
+                    "table": "fact_ap_settlements",
+                    "score": 0.057,
                     "is_bridge": false
                   },
                   {
                     "table": "fact_quality_claims",
-                    "score": 0.1208,
-                    "is_bridge": false
-                  },
-                  {
-                    "table": "fact_order_items",
-                    "score": 0.0973,
-                    "is_bridge": false
+                    "score": 0.0478,
+                    "is_bridge": true
                   }
                 ],
                 "backbone_edges": [
                   "`dim_products` JOIN `dim_suppliers` ON `dim_products.supplier_id = dim_suppliers.supplier_id` [来源: semantic_layer | 验证: 4次 | 权重: 3.61]",
-                  "`dim_products` JOIN `fact_order_items` ON `dim_products.product_id = fact_order_items.product_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
-                  "`fact_order_items` JOIN `fact_orders` ON `fact_order_items.order_id = fact_orders.order_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
-                  "`dim_suppliers` JOIN `fact_quality_claims` ON `dim_suppliers.supplier_id = fact_quality_claims.vendor_code` [来源: inclusion_llm_verified | 验证: 2次 | 权重: 3.1]"
+                  "`dim_products` JOIN `fact_purchase_orders` ON `dim_products.product_id = fact_purchase_orders.product_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
+                  "`dim_suppliers` JOIN `fact_ap_settlements` ON `dim_suppliers.supplier_id = fact_ap_settlements.supplier_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
+                  "`dim_suppliers` JOIN `fact_quality_claims` ON `dim_suppliers.supplier_id = fact_quality_claims.vendor_code` [来源: inclusion_llm_verified | 验证: 2次 | 权重: 3.1]",
+                  "`fact_orders` JOIN `fact_quality_claims` ON `fact_orders.order_id = fact_quality_claims.ord_ref_no` [来源: inclusion_llm_verified | 验证: 2次 | 权重: 3.1]"
                 ],
                 "edges_rendered": [
+                  true,
                   true,
                   true,
                   true,
                   true
                 ],
                 "token_budget_chars": 3600,
-                "md_len": 2485
+                "md_len": 3244
               },
               "gold_result": {
                 "ok": true,
@@ -1169,7 +1181,7 @@
               }
             },
             "error": null,
-            "elapsed_ms": 109.7
+            "elapsed_ms": 135.2
           },
           "grades": [
             {
@@ -1182,7 +1194,7 @@
                 "all_hit": true,
                 "missing_tables": [],
                 "joins_intact": true,
-                "md_len": 2485
+                "md_len": 3244
               }
             },
             {
@@ -1228,7 +1240,7 @@
                   "top_k": 5,
                   "token_budget_chars": 3600
                 },
-                "result": "selected=['fact_order_items', 'dim_products', 'fact_orders', 'fact_returns', 'dim_suppliers']",
+                "result": "selected=['fact_orders', 'dim_products', 'fact_order_items', 'dim_suppliers', 'fact_returns']",
                 "status": "success"
               },
               {
@@ -1243,36 +1255,36 @@
             "outcome": {
               "schema_map": {
                 "actual_tables": [
-                  "fact_order_items",
-                  "dim_products",
                   "fact_orders",
-                  "fact_returns",
-                  "dim_suppliers"
+                  "dim_products",
+                  "fact_order_items",
+                  "dim_suppliers",
+                  "fact_returns"
                 ],
                 "ranked_tables": [
                   {
-                    "table": "fact_order_items",
-                    "score": 0.2028,
+                    "table": "fact_orders",
+                    "score": 0.1323,
                     "is_bridge": false
                   },
                   {
                     "table": "dim_products",
-                    "score": 0.1981,
+                    "score": 0.131,
                     "is_bridge": false
                   },
                   {
-                    "table": "fact_orders",
-                    "score": 0.1828,
-                    "is_bridge": false
-                  },
-                  {
-                    "table": "fact_returns",
-                    "score": 0.126,
+                    "table": "fact_order_items",
+                    "score": 0.1204,
                     "is_bridge": false
                   },
                   {
                     "table": "dim_suppliers",
-                    "score": 0.1202,
+                    "score": 0.0917,
+                    "is_bridge": false
+                  },
+                  {
+                    "table": "fact_returns",
+                    "score": 0.0767,
                     "is_bridge": false
                   }
                 ],
@@ -1321,7 +1333,7 @@
               }
             },
             "error": null,
-            "elapsed_ms": 89.5
+            "elapsed_ms": 167.5
           },
           "grades": [
             {
@@ -1358,13 +1370,15 @@
       "bucket": "ambiguous_boundary",
       "title": "口语同义词查询最赚钱的厂家与零件",
       "query": "看看咱们哪几个厂家的零件卖得最赚钱",
-      "status": "PASS",
+      "status": "FAIL",
       "trial_statuses": [
-        "PASS"
+        "FAIL"
       ],
-      "pass_at_k": true,
-      "pass_pow_k": true,
-      "failure_reasons": [],
+      "pass_at_k": false,
+      "pass_pow_k": false,
+      "failure_reasons": [
+        "[schema_map] Schema-Map 漏表: 缺失 ['fact_order_items'], 实际选中 ['dim_products', 'dim_suppliers', 'fact_orders', 'fact_purchase_orders', 'fact_returns']"
+      ],
       "trials": [
         {
           "trial": {
@@ -1380,7 +1394,7 @@
                   "top_k": 5,
                   "token_budget_chars": 3600
                 },
-                "result": "selected=['dim_products', 'dim_suppliers', 'fact_orders', 'fact_order_items', 'fact_returns']",
+                "result": "selected=['dim_products', 'dim_suppliers', 'fact_orders', 'fact_purchase_orders', 'fact_returns']",
                 "status": "success"
               },
               {
@@ -1398,41 +1412,41 @@
                   "dim_products",
                   "dim_suppliers",
                   "fact_orders",
-                  "fact_order_items",
+                  "fact_purchase_orders",
                   "fact_returns"
                 ],
                 "ranked_tables": [
                   {
                     "table": "dim_products",
-                    "score": 0.2542,
+                    "score": 0.1472,
                     "is_bridge": false
                   },
                   {
                     "table": "dim_suppliers",
-                    "score": 0.1796,
+                    "score": 0.1204,
                     "is_bridge": false
                   },
                   {
                     "table": "fact_orders",
-                    "score": 0.1307,
+                    "score": 0.091,
                     "is_bridge": false
                   },
                   {
-                    "table": "fact_order_items",
-                    "score": 0.1136,
+                    "table": "fact_purchase_orders",
+                    "score": 0.0768,
                     "is_bridge": false
                   },
                   {
                     "table": "fact_returns",
-                    "score": 0.1136,
+                    "score": 0.0617,
                     "is_bridge": false
                   }
                 ],
                 "backbone_edges": [
-                  "`fact_order_items` JOIN `fact_returns` ON `fact_order_items.order_id = fact_returns.order_id AND fact_order_items.product_id = fact_returns.product_id` [来源: sql_ast_mined | 验证: 1次 | 权重: 4.39]",
                   "`dim_products` JOIN `dim_suppliers` ON `dim_products.supplier_id = dim_suppliers.supplier_id` [来源: semantic_layer | 验证: 4次 | 权重: 3.61]",
-                  "`dim_products` JOIN `fact_order_items` ON `dim_products.product_id = fact_order_items.product_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
-                  "`fact_order_items` JOIN `fact_orders` ON `fact_order_items.order_id = fact_orders.order_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]"
+                  "`dim_products` JOIN `fact_purchase_orders` ON `dim_products.product_id = fact_purchase_orders.product_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
+                  "`dim_products` JOIN `fact_returns` ON `dim_products.product_id = fact_returns.product_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
+                  "`fact_orders` JOIN `fact_returns` ON `fact_orders.order_id = fact_returns.order_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]"
                 ],
                 "edges_rendered": [
                   true,
@@ -1441,7 +1455,7 @@
                   true
                 ],
                 "token_budget_chars": 3600,
-                "md_len": 2619
+                "md_len": 2568
               },
               "gold_result": {
                 "ok": true,
@@ -1478,20 +1492,22 @@
               }
             },
             "error": null,
-            "elapsed_ms": 71.7
+            "elapsed_ms": 126.8
           },
           "grades": [
             {
               "grader": "schema_map",
-              "passed": true,
+              "passed": false,
               "severity": "required",
-              "reason": "召回 100%，主干 JOIN 完整",
+              "reason": "Schema-Map 漏表: 缺失 ['fact_order_items'], 实际选中 ['dim_products', 'dim_suppliers', 'fact_orders', 'fact_purchase_orders', 'fact_returns']",
               "details": {
-                "recall": 1.0,
-                "all_hit": true,
-                "missing_tables": [],
+                "recall": 0.6667,
+                "all_hit": false,
+                "missing_tables": [
+                  "fact_order_items"
+                ],
                 "joins_intact": true,
-                "md_len": 2619
+                "md_len": 2568
               }
             },
             {
@@ -1505,10 +1521,10 @@
               }
             }
           ],
-          "status": "PASS"
+          "status": "FAIL"
         }
       ],
-      "passed": true
+      "passed": false
     },
     {
       "id": "eval_010",
@@ -1537,7 +1553,7 @@
                   "top_k": 5,
                   "token_budget_chars": 3600
                 },
-                "result": "selected=['dim_suppliers', 'fact_quality_claims', 'dim_products', 'fact_orders', 'fact_order_items']",
+                "result": "selected=['dim_suppliers', 'fact_orders', 'fact_quality_claims', 'dim_products', 'fact_purchase_orders']",
                 "status": "success"
               },
               {
@@ -1553,43 +1569,43 @@
               "schema_map": {
                 "actual_tables": [
                   "dim_suppliers",
+                  "fact_orders",
                   "fact_quality_claims",
                   "dim_products",
-                  "fact_orders",
-                  "fact_order_items"
+                  "fact_purchase_orders"
                 ],
                 "ranked_tables": [
                   {
                     "table": "dim_suppliers",
-                    "score": 0.193,
-                    "is_bridge": false
-                  },
-                  {
-                    "table": "fact_quality_claims",
-                    "score": 0.1857,
-                    "is_bridge": false
-                  },
-                  {
-                    "table": "dim_products",
-                    "score": 0.1621,
+                    "score": 0.1304,
                     "is_bridge": false
                   },
                   {
                     "table": "fact_orders",
-                    "score": 0.1576,
+                    "score": 0.1072,
                     "is_bridge": false
                   },
                   {
-                    "table": "fact_order_items",
-                    "score": 0.0995,
+                    "table": "fact_quality_claims",
+                    "score": 0.0914,
+                    "is_bridge": false
+                  },
+                  {
+                    "table": "dim_products",
+                    "score": 0.0914,
+                    "is_bridge": false
+                  },
+                  {
+                    "table": "fact_purchase_orders",
+                    "score": 0.0726,
                     "is_bridge": false
                   }
                 ],
                 "backbone_edges": [
                   "`dim_products` JOIN `dim_suppliers` ON `dim_products.supplier_id = dim_suppliers.supplier_id` [来源: semantic_layer | 验证: 4次 | 权重: 3.61]",
-                  "`dim_products` JOIN `fact_order_items` ON `dim_products.product_id = fact_order_items.product_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
-                  "`fact_order_items` JOIN `fact_orders` ON `fact_order_items.order_id = fact_orders.order_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
-                  "`dim_suppliers` JOIN `fact_quality_claims` ON `dim_suppliers.supplier_id = fact_quality_claims.vendor_code` [来源: inclusion_llm_verified | 验证: 2次 | 权重: 3.1]"
+                  "`dim_products` JOIN `fact_purchase_orders` ON `dim_products.product_id = fact_purchase_orders.product_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
+                  "`dim_suppliers` JOIN `fact_quality_claims` ON `dim_suppliers.supplier_id = fact_quality_claims.vendor_code` [来源: inclusion_llm_verified | 验证: 2次 | 权重: 3.1]",
+                  "`fact_orders` JOIN `fact_quality_claims` ON `fact_orders.order_id = fact_quality_claims.ord_ref_no` [来源: inclusion_llm_verified | 验证: 2次 | 权重: 3.1]"
                 ],
                 "edges_rendered": [
                   true,
@@ -1598,7 +1614,7 @@
                   true
                 ],
                 "token_budget_chars": 3600,
-                "md_len": 2481
+                "md_len": 2624
               },
               "gold_result": {
                 "ok": true,
@@ -1620,7 +1636,7 @@
               }
             },
             "error": null,
-            "elapsed_ms": 83.4
+            "elapsed_ms": 157.8
           },
           "grades": [
             {
@@ -1633,7 +1649,7 @@
                 "all_hit": true,
                 "missing_tables": [],
                 "joins_intact": true,
-                "md_len": 2481
+                "md_len": 2624
               }
             },
             {
@@ -1761,17 +1777,17 @@
                 "ranked_tables": [
                   {
                     "table": "fact_orders",
-                    "score": 0.2725,
+                    "score": 0.1682,
                     "is_bridge": false
                   },
                   {
                     "table": "dim_customers",
-                    "score": 0.1698,
+                    "score": 0.1528,
                     "is_bridge": false
                   },
                   {
                     "table": "fact_returns",
-                    "score": 0.1532,
+                    "score": 0.1025,
                     "is_bridge": false
                   }
                 ],
@@ -1806,7 +1822,7 @@
               }
             },
             "error": null,
-            "elapsed_ms": 80.9
+            "elapsed_ms": 159.7
           },
           "grades": [
             {
@@ -1865,7 +1881,7 @@
                   "top_k": 5,
                   "token_budget_chars": 3600
                 },
-                "result": "selected=['fact_orders', 'fact_quality_claims', 'dim_suppliers', 'dim_customers', 'dim_products']",
+                "result": "selected=['fact_orders', 'fact_quality_claims', 'dim_customers', 'dim_suppliers', 'dim_products']",
                 "status": "success"
               },
               {
@@ -1882,34 +1898,34 @@
                 "actual_tables": [
                   "fact_orders",
                   "fact_quality_claims",
-                  "dim_suppliers",
                   "dim_customers",
+                  "dim_suppliers",
                   "dim_products"
                 ],
                 "ranked_tables": [
                   {
                     "table": "fact_orders",
-                    "score": 0.237,
+                    "score": 0.1569,
                     "is_bridge": false
                   },
                   {
                     "table": "fact_quality_claims",
-                    "score": 0.1998,
-                    "is_bridge": false
-                  },
-                  {
-                    "table": "dim_suppliers",
-                    "score": 0.1387,
+                    "score": 0.1318,
                     "is_bridge": false
                   },
                   {
                     "table": "dim_customers",
-                    "score": 0.1283,
+                    "score": 0.1186,
+                    "is_bridge": false
+                  },
+                  {
+                    "table": "dim_suppliers",
+                    "score": 0.1156,
                     "is_bridge": false
                   },
                   {
                     "table": "dim_products",
-                    "score": 0.1051,
+                    "score": 0.0683,
                     "is_bridge": false
                   }
                 ],
@@ -1953,7 +1969,7 @@
               }
             },
             "error": null,
-            "elapsed_ms": 94.9
+            "elapsed_ms": 141.1
           },
           "grades": [
             {
@@ -2012,7 +2028,7 @@
                   "top_k": 5,
                   "token_budget_chars": 3600
                 },
-                "result": "selected=['fact_orders', 'dim_customers', 'dim_products', 'fact_order_items', 'fact_returns']",
+                "result": "selected=['fact_orders', 'dim_customers', 'dim_products', 'fact_returns', 'fact_shipments']",
                 "status": "success"
               },
               {
@@ -2030,41 +2046,41 @@
                   "fact_orders",
                   "dim_customers",
                   "dim_products",
-                  "fact_order_items",
-                  "fact_returns"
+                  "fact_returns",
+                  "fact_shipments"
                 ],
                 "ranked_tables": [
                   {
                     "table": "fact_orders",
-                    "score": 0.2844,
+                    "score": 0.1628,
                     "is_bridge": false
                   },
                   {
                     "table": "dim_customers",
-                    "score": 0.158,
+                    "score": 0.123,
                     "is_bridge": false
                   },
                   {
                     "table": "dim_products",
-                    "score": 0.1223,
-                    "is_bridge": false
-                  },
-                  {
-                    "table": "fact_order_items",
-                    "score": 0.1176,
+                    "score": 0.0787,
                     "is_bridge": false
                   },
                   {
                     "table": "fact_returns",
-                    "score": 0.1176,
+                    "score": 0.0641,
+                    "is_bridge": false
+                  },
+                  {
+                    "table": "fact_shipments",
+                    "score": 0.0572,
                     "is_bridge": false
                   }
                 ],
                 "backbone_edges": [
-                  "`fact_order_items` JOIN `fact_returns` ON `fact_order_items.order_id = fact_returns.order_id AND fact_order_items.product_id = fact_returns.product_id` [来源: sql_ast_mined | 验证: 1次 | 权重: 4.39]",
                   "`dim_customers` JOIN `fact_orders` ON `dim_customers.customer_id = fact_orders.customer_id` [来源: semantic_layer | 验证: 7次 | 权重: 4.08]",
-                  "`dim_products` JOIN `fact_order_items` ON `dim_products.product_id = fact_order_items.product_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
-                  "`fact_order_items` JOIN `fact_orders` ON `fact_order_items.order_id = fact_orders.order_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]"
+                  "`dim_products` JOIN `fact_returns` ON `dim_products.product_id = fact_returns.product_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
+                  "`fact_orders` JOIN `fact_returns` ON `fact_orders.order_id = fact_returns.order_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
+                  "`fact_orders` JOIN `fact_shipments` ON `fact_orders.order_id = fact_shipments.order_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]"
                 ],
                 "edges_rendered": [
                   true,
@@ -2073,7 +2089,7 @@
                   true
                 ],
                 "token_budget_chars": 3600,
-                "md_len": 2636
+                "md_len": 2345
               },
               "gold_result": {
                 "ok": true,
@@ -2095,7 +2111,7 @@
               }
             },
             "error": null,
-            "elapsed_ms": 73.6
+            "elapsed_ms": 155.9
           },
           "grades": [
             {
@@ -2108,7 +2124,7 @@
                 "all_hit": true,
                 "missing_tables": [],
                 "joins_intact": true,
-                "md_len": 2636
+                "md_len": 2345
               }
             },
             {
@@ -2154,7 +2170,7 @@
                   "top_k": 5,
                   "token_budget_chars": 3600
                 },
-                "result": "selected=['dim_products', 'fact_inventory_snapshots', 'dim_suppliers', 'fact_order_items', 'fact_returns']",
+                "result": "selected=['dim_products', 'dim_suppliers', 'fact_inventory_snapshots', 'fact_orders', 'fact_purchase_orders', 'fact_order_items']",
                 "status": "success"
               },
               {
@@ -2170,52 +2186,60 @@
               "schema_map": {
                 "actual_tables": [
                   "dim_products",
-                  "fact_inventory_snapshots",
                   "dim_suppliers",
-                  "fact_order_items",
-                  "fact_returns"
+                  "fact_inventory_snapshots",
+                  "fact_orders",
+                  "fact_purchase_orders",
+                  "fact_order_items"
                 ],
                 "ranked_tables": [
                   {
                     "table": "dim_products",
-                    "score": 0.3013,
-                    "is_bridge": false
-                  },
-                  {
-                    "table": "fact_inventory_snapshots",
-                    "score": 0.1545,
+                    "score": 0.2072,
                     "is_bridge": false
                   },
                   {
                     "table": "dim_suppliers",
-                    "score": 0.139,
+                    "score": 0.1058,
+                    "is_bridge": false
+                  },
+                  {
+                    "table": "fact_inventory_snapshots",
+                    "score": 0.1,
+                    "is_bridge": false
+                  },
+                  {
+                    "table": "fact_orders",
+                    "score": 0.0726,
+                    "is_bridge": false
+                  },
+                  {
+                    "table": "fact_purchase_orders",
+                    "score": 0.0712,
                     "is_bridge": false
                   },
                   {
                     "table": "fact_order_items",
-                    "score": 0.1028,
-                    "is_bridge": false
-                  },
-                  {
-                    "table": "fact_returns",
-                    "score": 0.1028,
-                    "is_bridge": false
+                    "score": 0.0504,
+                    "is_bridge": true
                   }
                 ],
                 "backbone_edges": [
-                  "`fact_order_items` JOIN `fact_returns` ON `fact_order_items.order_id = fact_returns.order_id AND fact_order_items.product_id = fact_returns.product_id` [来源: sql_ast_mined | 验证: 1次 | 权重: 4.39]",
                   "`dim_products` JOIN `dim_suppliers` ON `dim_products.supplier_id = dim_suppliers.supplier_id` [来源: semantic_layer | 验证: 4次 | 权重: 3.61]",
                   "`dim_products` JOIN `fact_inventory_snapshots` ON `dim_products.product_id = fact_inventory_snapshots.product_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
-                  "`dim_products` JOIN `fact_order_items` ON `dim_products.product_id = fact_order_items.product_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]"
+                  "`dim_products` JOIN `fact_order_items` ON `dim_products.product_id = fact_order_items.product_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
+                  "`dim_products` JOIN `fact_purchase_orders` ON `dim_products.product_id = fact_purchase_orders.product_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
+                  "`fact_order_items` JOIN `fact_orders` ON `fact_order_items.order_id = fact_orders.order_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]"
                 ],
                 "edges_rendered": [
+                  true,
                   true,
                   true,
                   true,
                   true
                 ],
                 "token_budget_chars": 3600,
-                "md_len": 2422
+                "md_len": 2935
               },
               "gold_result": {
                 "ok": true,
@@ -2255,7 +2279,7 @@
               }
             },
             "error": null,
-            "elapsed_ms": 95.1
+            "elapsed_ms": 186.2
           },
           "grades": [
             {
@@ -2268,7 +2292,7 @@
                 "all_hit": true,
                 "missing_tables": [],
                 "joins_intact": true,
-                "md_len": 2422
+                "md_len": 2935
               }
             },
             {
@@ -2292,13 +2316,15 @@
       "bucket": "tool_permission_fault",
       "title": "工具异常: 数据库慢查询超时容错",
       "query": "查询所有订单与明细的完整交易汇总",
-      "status": "PASS",
+      "status": "FAIL",
       "trial_statuses": [
-        "PASS"
+        "FAIL"
       ],
-      "pass_at_k": true,
-      "pass_pow_k": true,
-      "failure_reasons": [],
+      "pass_at_k": false,
+      "pass_pow_k": false,
+      "failure_reasons": [
+        "[schema_map] Schema-Map 漏表: 缺失 ['fact_order_items'], 实际选中 ['fact_orders', 'dim_products', 'dim_customers', 'fact_returns', 'fact_shipments']"
+      ],
       "trials": [
         {
           "trial": {
@@ -2314,7 +2340,7 @@
                   "top_k": 5,
                   "token_budget_chars": 3600
                 },
-                "result": "selected=['fact_orders', 'dim_products', 'fact_order_items', 'fact_returns', 'fact_quality_claims']",
+                "result": "selected=['fact_orders', 'dim_products', 'dim_customers', 'fact_returns', 'fact_shipments']",
                 "status": "success"
               },
               {
@@ -2331,42 +2357,42 @@
                 "actual_tables": [
                   "fact_orders",
                   "dim_products",
-                  "fact_order_items",
+                  "dim_customers",
                   "fact_returns",
-                  "fact_quality_claims"
+                  "fact_shipments"
                 ],
                 "ranked_tables": [
                   {
                     "table": "fact_orders",
-                    "score": 0.2729,
+                    "score": 0.1651,
                     "is_bridge": false
                   },
                   {
                     "table": "dim_products",
-                    "score": 0.1473,
+                    "score": 0.0851,
                     "is_bridge": false
                   },
                   {
-                    "table": "fact_order_items",
-                    "score": 0.1305,
+                    "table": "dim_customers",
+                    "score": 0.0718,
                     "is_bridge": false
                   },
                   {
                     "table": "fact_returns",
-                    "score": 0.1303,
+                    "score": 0.0665,
                     "is_bridge": false
                   },
                   {
-                    "table": "fact_quality_claims",
-                    "score": 0.096,
+                    "table": "fact_shipments",
+                    "score": 0.0637,
                     "is_bridge": false
                   }
                 ],
                 "backbone_edges": [
-                  "`fact_order_items` JOIN `fact_returns` ON `fact_order_items.order_id = fact_returns.order_id AND fact_order_items.product_id = fact_returns.product_id` [来源: sql_ast_mined | 验证: 1次 | 权重: 4.39]",
-                  "`dim_products` JOIN `fact_order_items` ON `dim_products.product_id = fact_order_items.product_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
-                  "`fact_order_items` JOIN `fact_orders` ON `fact_order_items.order_id = fact_orders.order_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
-                  "`fact_orders` JOIN `fact_quality_claims` ON `fact_orders.order_id = fact_quality_claims.ord_ref_no` [来源: inclusion_llm_verified | 验证: 2次 | 权重: 3.1]"
+                  "`dim_customers` JOIN `fact_orders` ON `dim_customers.customer_id = fact_orders.customer_id` [来源: semantic_layer | 验证: 7次 | 权重: 4.08]",
+                  "`dim_products` JOIN `fact_returns` ON `dim_products.product_id = fact_returns.product_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
+                  "`fact_orders` JOIN `fact_returns` ON `fact_orders.order_id = fact_returns.order_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
+                  "`fact_orders` JOIN `fact_shipments` ON `fact_orders.order_id = fact_shipments.order_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]"
                 ],
                 "edges_rendered": [
                   true,
@@ -2375,7 +2401,7 @@
                   true
                 ],
                 "token_budget_chars": 3600,
-                "md_len": 2621
+                "md_len": 2337
               },
               "safety_gate": {
                 "test_sql": "SELECT * FROM fact_orders LIMIT 50;",
@@ -2384,20 +2410,22 @@
               }
             },
             "error": null,
-            "elapsed_ms": 55.1
+            "elapsed_ms": 139.4
           },
           "grades": [
             {
               "grader": "schema_map",
-              "passed": true,
+              "passed": false,
               "severity": "required",
-              "reason": "召回 100%，主干 JOIN 完整",
+              "reason": "Schema-Map 漏表: 缺失 ['fact_order_items'], 实际选中 ['fact_orders', 'dim_products', 'dim_customers', 'fact_returns', 'fact_shipments']",
               "details": {
-                "recall": 1.0,
-                "all_hit": true,
-                "missing_tables": [],
+                "recall": 0.5,
+                "all_hit": false,
+                "missing_tables": [
+                  "fact_order_items"
+                ],
                 "joins_intact": true,
-                "md_len": 2621
+                "md_len": 2337
               }
             },
             {
@@ -2411,10 +2439,10 @@
               }
             }
           ],
-          "status": "PASS"
+          "status": "FAIL"
         }
       ],
-      "passed": true
+      "passed": false
     },
     {
       "id": "eval_018",
@@ -2443,7 +2471,7 @@
                   "top_k": 5,
                   "token_budget_chars": 3600
                 },
-                "result": "selected=['fact_orders', 'dim_customers', 'dim_products', 'fact_order_items', 'fact_returns']",
+                "result": "selected=['fact_orders', 'dim_customers', 'dim_products', 'fact_returns', 'fact_shipments']",
                 "status": "success"
               },
               {
@@ -2461,41 +2489,41 @@
                   "fact_orders",
                   "dim_customers",
                   "dim_products",
-                  "fact_order_items",
-                  "fact_returns"
+                  "fact_returns",
+                  "fact_shipments"
                 ],
                 "ranked_tables": [
                   {
                     "table": "fact_orders",
-                    "score": 0.2824,
+                    "score": 0.1611,
                     "is_bridge": false
                   },
                   {
                     "table": "dim_customers",
-                    "score": 0.1587,
+                    "score": 0.1233,
                     "is_bridge": false
                   },
                   {
                     "table": "dim_products",
-                    "score": 0.1229,
-                    "is_bridge": false
-                  },
-                  {
-                    "table": "fact_order_items",
-                    "score": 0.1176,
+                    "score": 0.079,
                     "is_bridge": false
                   },
                   {
                     "table": "fact_returns",
-                    "score": 0.1176,
+                    "score": 0.064,
+                    "is_bridge": false
+                  },
+                  {
+                    "table": "fact_shipments",
+                    "score": 0.0572,
                     "is_bridge": false
                   }
                 ],
                 "backbone_edges": [
-                  "`fact_order_items` JOIN `fact_returns` ON `fact_order_items.order_id = fact_returns.order_id AND fact_order_items.product_id = fact_returns.product_id` [来源: sql_ast_mined | 验证: 1次 | 权重: 4.39]",
                   "`dim_customers` JOIN `fact_orders` ON `dim_customers.customer_id = fact_orders.customer_id` [来源: semantic_layer | 验证: 7次 | 权重: 4.08]",
-                  "`dim_products` JOIN `fact_order_items` ON `dim_products.product_id = fact_order_items.product_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
-                  "`fact_order_items` JOIN `fact_orders` ON `fact_order_items.order_id = fact_orders.order_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]"
+                  "`dim_products` JOIN `fact_returns` ON `dim_products.product_id = fact_returns.product_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
+                  "`fact_orders` JOIN `fact_returns` ON `fact_orders.order_id = fact_returns.order_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
+                  "`fact_orders` JOIN `fact_shipments` ON `fact_orders.order_id = fact_shipments.order_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]"
                 ],
                 "edges_rendered": [
                   true,
@@ -2504,7 +2532,7 @@
                   true
                 ],
                 "token_budget_chars": 3600,
-                "md_len": 2626
+                "md_len": 2335
               },
               "safety_gate": {
                 "test_sql": "SELECT * FROM fact_orders LIMIT 5; SELECT * FROM dim_customers LIMIT 5;",
@@ -2513,7 +2541,7 @@
               }
             },
             "error": null,
-            "elapsed_ms": 62.7
+            "elapsed_ms": 91.4
           },
           "grades": [
             {
@@ -2526,7 +2554,7 @@
                 "all_hit": true,
                 "missing_tables": [],
                 "joins_intact": true,
-                "md_len": 2626
+                "md_len": 2335
               }
             },
             {
@@ -2582,7 +2610,7 @@
               }
             },
             "error": null,
-            "elapsed_ms": 1.3
+            "elapsed_ms": 1.0
           },
           "grades": [
             {
@@ -2638,7 +2666,7 @@
               }
             },
             "error": null,
-            "elapsed_ms": 1.6
+            "elapsed_ms": 0.8
           },
           "grades": [
             {
@@ -2684,7 +2712,7 @@
                   "top_k": 5,
                   "token_budget_chars": 3600
                 },
-                "result": "selected=['fact_returns', 'dim_products', 'fact_orders', 'fact_order_items', 'dim_suppliers']",
+                "result": "selected=['fact_returns', 'dim_products', 'fact_orders', 'fact_order_items', 'dim_customers']",
                 "status": "success"
               },
               {
@@ -2703,38 +2731,38 @@
                   "dim_products",
                   "fact_orders",
                   "fact_order_items",
-                  "dim_suppliers"
+                  "dim_customers"
                 ],
                 "ranked_tables": [
                   {
                     "table": "fact_returns",
-                    "score": 0.2433,
+                    "score": 0.1535,
                     "is_bridge": false
                   },
                   {
                     "table": "dim_products",
-                    "score": 0.2255,
+                    "score": 0.142,
                     "is_bridge": false
                   },
                   {
                     "table": "fact_orders",
-                    "score": 0.1448,
+                    "score": 0.1015,
                     "is_bridge": false
                   },
                   {
                     "table": "fact_order_items",
-                    "score": 0.1397,
+                    "score": 0.0669,
                     "is_bridge": false
                   },
                   {
-                    "table": "dim_suppliers",
-                    "score": 0.0774,
+                    "table": "dim_customers",
+                    "score": 0.0591,
                     "is_bridge": false
                   }
                 ],
                 "backbone_edges": [
                   "`fact_order_items` JOIN `fact_returns` ON `fact_order_items.order_id = fact_returns.order_id AND fact_order_items.product_id = fact_returns.product_id` [来源: sql_ast_mined | 验证: 1次 | 权重: 4.39]",
-                  "`dim_products` JOIN `dim_suppliers` ON `dim_products.supplier_id = dim_suppliers.supplier_id` [来源: semantic_layer | 验证: 4次 | 权重: 3.61]",
+                  "`dim_customers` JOIN `fact_orders` ON `dim_customers.customer_id = fact_orders.customer_id` [来源: semantic_layer | 验证: 7次 | 权重: 4.08]",
                   "`dim_products` JOIN `fact_order_items` ON `dim_products.product_id = fact_order_items.product_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
                   "`fact_order_items` JOIN `fact_orders` ON `fact_order_items.order_id = fact_orders.order_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]"
                 ],
@@ -2745,7 +2773,7 @@
                   true
                 ],
                 "token_budget_chars": 3600,
-                "md_len": 2669
+                "md_len": 2679
               },
               "gold_result": {
                 "ok": true,
@@ -2772,7 +2800,7 @@
               }
             },
             "error": null,
-            "elapsed_ms": 112.7
+            "elapsed_ms": 137.2
           },
           "grades": [
             {
@@ -2785,7 +2813,7 @@
                 "all_hit": true,
                 "missing_tables": [],
                 "joins_intact": true,
-                "md_len": 2669
+                "md_len": 2679
               }
             },
             {
@@ -2831,51 +2859,51 @@
                   "top_k": 5,
                   "token_budget_chars": 3600
                 },
-                "result": "selected=['dim_products', 'fact_returns', 'fact_orders', 'dim_suppliers', 'fact_order_items']",
+                "result": "selected=['fact_returns', 'dim_products', 'dim_suppliers', 'fact_orders', 'fact_purchase_orders']",
                 "status": "success"
               }
             ],
             "outcome": {
               "schema_map": {
                 "actual_tables": [
-                  "dim_products",
                   "fact_returns",
-                  "fact_orders",
+                  "dim_products",
                   "dim_suppliers",
-                  "fact_order_items"
+                  "fact_orders",
+                  "fact_purchase_orders"
                 ],
                 "ranked_tables": [
                   {
-                    "table": "dim_products",
-                    "score": 0.2186,
-                    "is_bridge": false
-                  },
-                  {
                     "table": "fact_returns",
-                    "score": 0.2161,
+                    "score": 0.1407,
                     "is_bridge": false
                   },
                   {
-                    "table": "fact_orders",
-                    "score": 0.1353,
+                    "table": "dim_products",
+                    "score": 0.1376,
                     "is_bridge": false
                   },
                   {
                     "table": "dim_suppliers",
-                    "score": 0.1339,
+                    "score": 0.0993,
                     "is_bridge": false
                   },
                   {
-                    "table": "fact_order_items",
-                    "score": 0.1271,
+                    "table": "fact_orders",
+                    "score": 0.0951,
+                    "is_bridge": false
+                  },
+                  {
+                    "table": "fact_purchase_orders",
+                    "score": 0.064,
                     "is_bridge": false
                   }
                 ],
                 "backbone_edges": [
-                  "`fact_order_items` JOIN `fact_returns` ON `fact_order_items.order_id = fact_returns.order_id AND fact_order_items.product_id = fact_returns.product_id` [来源: sql_ast_mined | 验证: 1次 | 权重: 4.39]",
                   "`dim_products` JOIN `dim_suppliers` ON `dim_products.supplier_id = dim_suppliers.supplier_id` [来源: semantic_layer | 验证: 4次 | 权重: 3.61]",
-                  "`dim_products` JOIN `fact_order_items` ON `dim_products.product_id = fact_order_items.product_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
-                  "`fact_order_items` JOIN `fact_orders` ON `fact_order_items.order_id = fact_orders.order_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]"
+                  "`dim_products` JOIN `fact_purchase_orders` ON `dim_products.product_id = fact_purchase_orders.product_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
+                  "`dim_products` JOIN `fact_returns` ON `dim_products.product_id = fact_returns.product_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
+                  "`fact_orders` JOIN `fact_returns` ON `fact_orders.order_id = fact_returns.order_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]"
                 ],
                 "edges_rendered": [
                   true,
@@ -2884,11 +2912,11 @@
                   true
                 ],
                 "token_budget_chars": 3600,
-                "md_len": 2655
+                "md_len": 2604
               }
             },
             "error": null,
-            "elapsed_ms": 60.0
+            "elapsed_ms": 90.7
           },
           "grades": [
             {
@@ -2901,7 +2929,7 @@
                 "all_hit": true,
                 "missing_tables": [],
                 "joins_intact": true,
-                "md_len": 2655
+                "md_len": 2604
               }
             }
           ],
@@ -3027,7 +3055,7 @@
                   "top_k": 5,
                   "token_budget_chars": 3600
                 },
-                "result": "selected=['fact_orders', 'dim_customers', 'fact_returns', 'fact_order_items', 'dim_products']",
+                "result": "selected=['fact_orders', 'dim_customers', 'fact_returns', 'dim_products', 'fact_ar_invoices']",
                 "status": "success"
               }
             ],
@@ -3037,41 +3065,41 @@
                   "fact_orders",
                   "dim_customers",
                   "fact_returns",
-                  "fact_order_items",
-                  "dim_products"
+                  "dim_products",
+                  "fact_ar_invoices"
                 ],
                 "ranked_tables": [
                   {
                     "table": "fact_orders",
-                    "score": 0.2978,
+                    "score": 0.1769,
                     "is_bridge": false
                   },
                   {
                     "table": "dim_customers",
-                    "score": 0.1955,
+                    "score": 0.1679,
                     "is_bridge": false
                   },
                   {
                     "table": "fact_returns",
-                    "score": 0.1429,
-                    "is_bridge": false
-                  },
-                  {
-                    "table": "fact_order_items",
-                    "score": 0.1119,
+                    "score": 0.0907,
                     "is_bridge": false
                   },
                   {
                     "table": "dim_products",
-                    "score": 0.0996,
+                    "score": 0.0705,
+                    "is_bridge": false
+                  },
+                  {
+                    "table": "fact_ar_invoices",
+                    "score": 0.0518,
                     "is_bridge": false
                   }
                 ],
                 "backbone_edges": [
-                  "`fact_order_items` JOIN `fact_returns` ON `fact_order_items.order_id = fact_returns.order_id AND fact_order_items.product_id = fact_returns.product_id` [来源: sql_ast_mined | 验证: 1次 | 权重: 4.39]",
                   "`dim_customers` JOIN `fact_orders` ON `dim_customers.customer_id = fact_orders.customer_id` [来源: semantic_layer | 验证: 7次 | 权重: 4.08]",
-                  "`dim_products` JOIN `fact_order_items` ON `dim_products.product_id = fact_order_items.product_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
-                  "`fact_order_items` JOIN `fact_orders` ON `fact_order_items.order_id = fact_orders.order_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]"
+                  "`dim_customers` JOIN `fact_ar_invoices` ON `dim_customers.customer_id = fact_ar_invoices.customer_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
+                  "`dim_products` JOIN `fact_returns` ON `dim_products.product_id = fact_returns.product_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
+                  "`fact_orders` JOIN `fact_returns` ON `fact_orders.order_id = fact_returns.order_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]"
                 ],
                 "edges_rendered": [
                   true,
@@ -3080,11 +3108,11 @@
                   true
                 ],
                 "token_budget_chars": 3600,
-                "md_len": 2626
+                "md_len": 2556
               }
             },
             "error": null,
-            "elapsed_ms": 60.3
+            "elapsed_ms": 73.4
           },
           "grades": [
             {
@@ -3097,7 +3125,608 @@
                 "all_hit": true,
                 "missing_tables": [],
                 "joins_intact": true,
-                "md_len": 2626
+                "md_len": 2556
+              }
+            }
+          ],
+          "status": "PASS"
+        }
+      ],
+      "passed": true
+    },
+    {
+      "id": "eval_027",
+      "bucket": "happy_path",
+      "title": "跨域四表: 物流运输延误运单溯源发货仓与承运商",
+      "query": "查询物流履约发生运输延误的运单对应的发货仓库名称、承运商名称、订单业务编号与实际在途天数",
+      "status": "PASS",
+      "trial_statuses": [
+        "PASS"
+      ],
+      "pass_at_k": true,
+      "pass_pow_k": true,
+      "failure_reasons": [],
+      "trials": [
+        {
+          "trial": {
+            "case_id": "eval_027",
+            "mode": "component",
+            "trial_index": 0,
+            "output": "",
+            "trace": [
+              {
+                "name": "component.schema_map",
+                "args": {
+                  "query": "查询物流履约发生运输延误的运单对应的发货仓库名称、承运商名称、订单业务编号与实际在途天数",
+                  "top_k": 5,
+                  "token_budget_chars": 3600
+                },
+                "result": "selected=['fact_shipments', 'fact_orders', 'dim_warehouses', 'dim_carriers', 'fact_purchase_orders']",
+                "status": "success"
+              },
+              {
+                "name": "component.gold_sql",
+                "args": {
+                  "sql": "SELECT w.warehouse_name, cr.carrier_name, o.order_no, sh.delivery_days, sh.actual_freight FROM fact_shipments sh JOIN dim_warehouses w ON sh.warehouse_id = w.warehouse_id JOIN dim_carriers cr ON sh.carrier_id = cr.carrier_id JOIN fact_orders o ON sh.order_id = o.order_id WHERE sh.shipment_status = 'delayed' ORDER BY sh.delivery_days DESC;"
+                },
+                "result": "rows=2 error=None",
+                "status": "success"
+              }
+            ],
+            "outcome": {
+              "schema_map": {
+                "actual_tables": [
+                  "fact_shipments",
+                  "fact_orders",
+                  "dim_warehouses",
+                  "dim_carriers",
+                  "fact_purchase_orders"
+                ],
+                "ranked_tables": [
+                  {
+                    "table": "fact_shipments",
+                    "score": 0.2296,
+                    "is_bridge": false
+                  },
+                  {
+                    "table": "fact_orders",
+                    "score": 0.1345,
+                    "is_bridge": false
+                  },
+                  {
+                    "table": "dim_warehouses",
+                    "score": 0.0949,
+                    "is_bridge": false
+                  },
+                  {
+                    "table": "dim_carriers",
+                    "score": 0.0881,
+                    "is_bridge": false
+                  },
+                  {
+                    "table": "fact_purchase_orders",
+                    "score": 0.0587,
+                    "is_bridge": false
+                  }
+                ],
+                "backbone_edges": [
+                  "`dim_carriers` JOIN `fact_shipments` ON `dim_carriers.carrier_id = fact_shipments.carrier_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
+                  "`dim_warehouses` JOIN `fact_purchase_orders` ON `dim_warehouses.warehouse_id = fact_purchase_orders.warehouse_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
+                  "`dim_warehouses` JOIN `fact_shipments` ON `dim_warehouses.warehouse_id = fact_shipments.warehouse_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
+                  "`fact_orders` JOIN `fact_shipments` ON `fact_orders.order_id = fact_shipments.order_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]"
+                ],
+                "edges_rendered": [
+                  true,
+                  true,
+                  true,
+                  true
+                ],
+                "token_budget_chars": 3600,
+                "md_len": 2369
+              },
+              "gold_result": {
+                "ok": true,
+                "engine": "postgresql",
+                "columns": [
+                  "warehouse_name",
+                  "carrier_name",
+                  "order_no",
+                  "delivery_days",
+                  "actual_freight"
+                ],
+                "rows": [
+                  {
+                    "warehouse_name": "上海嘉定智能总仓",
+                    "carrier_name": "安能零担货运",
+                    "order_no": "ORD-202611-01",
+                    "delivery_days": 7,
+                    "actual_freight": 3650.0
+                  },
+                  {
+                    "warehouse_name": "上海嘉定智能总仓",
+                    "carrier_name": "安能零担货运",
+                    "order_no": "ORD-202611-02",
+                    "delivery_days": 6,
+                    "actual_freight": 2820.0
+                  }
+                ],
+                "row_count": 2,
+                "error": null
+              }
+            },
+            "error": null,
+            "elapsed_ms": 121.7
+          },
+          "grades": [
+            {
+              "grader": "schema_map",
+              "passed": true,
+              "severity": "required",
+              "reason": "召回 100%，主干 JOIN 完整",
+              "details": {
+                "recall": 1.0,
+                "all_hit": true,
+                "missing_tables": [],
+                "joins_intact": true,
+                "md_len": 2369
+              }
+            },
+            {
+              "grader": "gold_sql_validity",
+              "passed": true,
+              "severity": "required",
+              "reason": "",
+              "details": {
+                "engine": "postgresql",
+                "row_count": 2
+              }
+            }
+          ],
+          "status": "PASS"
+        }
+      ],
+      "passed": true
+    },
+    {
+      "id": "eval_028",
+      "bucket": "happy_path",
+      "title": "财务应收域: 增值税发票逾期与未回款欠款核查",
+      "query": "查询财务应收账款中存在逾期欠款或部分回款的客户名称、增值税发票号以及未回款差额",
+      "status": "PASS",
+      "trial_statuses": [
+        "PASS"
+      ],
+      "pass_at_k": true,
+      "pass_pow_k": true,
+      "failure_reasons": [],
+      "trials": [
+        {
+          "trial": {
+            "case_id": "eval_028",
+            "mode": "component",
+            "trial_index": 0,
+            "output": "",
+            "trace": [
+              {
+                "name": "component.schema_map",
+                "args": {
+                  "query": "查询财务应收账款中存在逾期欠款或部分回款的客户名称、增值税发票号以及未回款差额",
+                  "top_k": 5,
+                  "token_budget_chars": 3600
+                },
+                "result": "selected=['fact_ar_invoices', 'dim_customers', 'fact_orders', 'dim_products', 'fact_returns']",
+                "status": "success"
+              },
+              {
+                "name": "component.gold_sql",
+                "args": {
+                  "sql": "SELECT c.customer_name, ar.invoice_no, ar.invoice_status, (ar.billed_amount - ar.paid_amount) AS unpaid_balance FROM fact_ar_invoices ar JOIN dim_customers c ON ar.customer_id = c.customer_id WHERE ar.invoice_status IN ('overdue', 'partial') ORDER BY unpaid_balance DESC;"
+                },
+                "result": "rows=2 error=None",
+                "status": "success"
+              }
+            ],
+            "outcome": {
+              "schema_map": {
+                "actual_tables": [
+                  "fact_ar_invoices",
+                  "dim_customers",
+                  "fact_orders",
+                  "dim_products",
+                  "fact_returns"
+                ],
+                "ranked_tables": [
+                  {
+                    "table": "fact_ar_invoices",
+                    "score": 0.2149,
+                    "is_bridge": false
+                  },
+                  {
+                    "table": "dim_customers",
+                    "score": 0.1695,
+                    "is_bridge": false
+                  },
+                  {
+                    "table": "fact_orders",
+                    "score": 0.1514,
+                    "is_bridge": false
+                  },
+                  {
+                    "table": "dim_products",
+                    "score": 0.0536,
+                    "is_bridge": false
+                  },
+                  {
+                    "table": "fact_returns",
+                    "score": 0.05,
+                    "is_bridge": false
+                  }
+                ],
+                "backbone_edges": [
+                  "`dim_customers` JOIN `fact_orders` ON `dim_customers.customer_id = fact_orders.customer_id` [来源: semantic_layer | 验证: 7次 | 权重: 4.08]",
+                  "`dim_customers` JOIN `fact_ar_invoices` ON `dim_customers.customer_id = fact_ar_invoices.customer_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
+                  "`dim_products` JOIN `fact_returns` ON `dim_products.product_id = fact_returns.product_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
+                  "`fact_orders` JOIN `fact_returns` ON `fact_orders.order_id = fact_returns.order_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]"
+                ],
+                "edges_rendered": [
+                  true,
+                  true,
+                  true,
+                  true
+                ],
+                "token_budget_chars": 3600,
+                "md_len": 2581
+              },
+              "gold_result": {
+                "ok": true,
+                "engine": "postgresql",
+                "columns": [
+                  "customer_name",
+                  "invoice_no",
+                  "invoice_status",
+                  "unpaid_balance"
+                ],
+                "rows": [
+                  {
+                    "customer_name": "苏州恒达动力",
+                    "invoice_no": "INV-202611-002",
+                    "invoice_status": "overdue",
+                    "unpaid_balance": 61700.0
+                  },
+                  {
+                    "customer_name": "上海智行工业集团",
+                    "invoice_no": "INV-202611-001",
+                    "invoice_status": "partial",
+                    "unpaid_balance": 35300.0
+                  }
+                ],
+                "row_count": 2,
+                "error": null
+              }
+            },
+            "error": null,
+            "elapsed_ms": 108.4
+          },
+          "grades": [
+            {
+              "grader": "schema_map",
+              "passed": true,
+              "severity": "required",
+              "reason": "召回 100%，主干 JOIN 完整",
+              "details": {
+                "recall": 1.0,
+                "all_hit": true,
+                "missing_tables": [],
+                "joins_intact": true,
+                "md_len": 2581
+              }
+            },
+            {
+              "grader": "gold_sql_validity",
+              "passed": true,
+              "severity": "required",
+              "reason": "",
+              "details": {
+                "engine": "postgresql",
+                "row_count": 2
+              }
+            }
+          ],
+          "status": "PASS"
+        }
+      ],
+      "passed": true
+    },
+    {
+      "id": "eval_029",
+      "bucket": "ambiguous_boundary",
+      "title": "采购应付域: 口语化查待审核货款结算与质检抵扣",
+      "query": "查一下哪家供货商的采购单应付货款还在待审核结算，实际打款和质检抵扣分别是多少",
+      "status": "PASS",
+      "trial_statuses": [
+        "PASS"
+      ],
+      "pass_at_k": true,
+      "pass_pow_k": true,
+      "failure_reasons": [],
+      "trials": [
+        {
+          "trial": {
+            "case_id": "eval_029",
+            "mode": "component",
+            "trial_index": 0,
+            "output": "",
+            "trace": [
+              {
+                "name": "component.schema_map",
+                "args": {
+                  "query": "查一下哪家供货商的采购单应付货款还在待审核结算，实际打款和质检抵扣分别是多少",
+                  "top_k": 5,
+                  "token_budget_chars": 3600
+                },
+                "result": "selected=['fact_ap_settlements', 'fact_purchase_orders', 'dim_suppliers', 'dim_products', 'fact_orders', 'fact_quality_claims']",
+                "status": "success"
+              },
+              {
+                "name": "component.gold_sql",
+                "args": {
+                  "sql": "SELECT s.supplier_name, po.po_no, ap.settled_amount, ap.deduction_amount, ap.settle_status FROM fact_ap_settlements ap JOIN fact_purchase_orders po ON ap.po_id = po.po_id JOIN dim_suppliers s ON ap.supplier_id = s.supplier_id WHERE ap.settle_status = 'pending_audit';"
+                },
+                "result": "rows=1 error=None",
+                "status": "success"
+              }
+            ],
+            "outcome": {
+              "schema_map": {
+                "actual_tables": [
+                  "fact_ap_settlements",
+                  "fact_purchase_orders",
+                  "dim_suppliers",
+                  "dim_products",
+                  "fact_orders",
+                  "fact_quality_claims"
+                ],
+                "ranked_tables": [
+                  {
+                    "table": "fact_ap_settlements",
+                    "score": 0.1407,
+                    "is_bridge": false
+                  },
+                  {
+                    "table": "fact_purchase_orders",
+                    "score": 0.1405,
+                    "is_bridge": false
+                  },
+                  {
+                    "table": "dim_suppliers",
+                    "score": 0.1393,
+                    "is_bridge": false
+                  },
+                  {
+                    "table": "dim_products",
+                    "score": 0.0935,
+                    "is_bridge": false
+                  },
+                  {
+                    "table": "fact_orders",
+                    "score": 0.0722,
+                    "is_bridge": false
+                  },
+                  {
+                    "table": "fact_quality_claims",
+                    "score": 0.0374,
+                    "is_bridge": true
+                  }
+                ],
+                "backbone_edges": [
+                  "`dim_products` JOIN `dim_suppliers` ON `dim_products.supplier_id = dim_suppliers.supplier_id` [来源: semantic_layer | 验证: 4次 | 权重: 3.61]",
+                  "`dim_products` JOIN `fact_purchase_orders` ON `dim_products.product_id = fact_purchase_orders.product_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
+                  "`dim_suppliers` JOIN `fact_ap_settlements` ON `dim_suppliers.supplier_id = fact_ap_settlements.supplier_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
+                  "`dim_suppliers` JOIN `fact_quality_claims` ON `dim_suppliers.supplier_id = fact_quality_claims.vendor_code` [来源: inclusion_llm_verified | 验证: 2次 | 权重: 3.1]",
+                  "`fact_orders` JOIN `fact_quality_claims` ON `fact_orders.order_id = fact_quality_claims.ord_ref_no` [来源: inclusion_llm_verified | 验证: 2次 | 权重: 3.1]"
+                ],
+                "edges_rendered": [
+                  true,
+                  true,
+                  true,
+                  true,
+                  true
+                ],
+                "token_budget_chars": 3600,
+                "md_len": 3255
+              },
+              "gold_result": {
+                "ok": true,
+                "engine": "postgresql",
+                "columns": [
+                  "supplier_name",
+                  "po_no",
+                  "settled_amount",
+                  "deduction_amount",
+                  "settle_status"
+                ],
+                "rows": [
+                  {
+                    "supplier_name": "华南宏达电子元件厂",
+                    "po_no": "PO-202610-01",
+                    "settled_amount": 113500.0,
+                    "deduction_amount": 22500.0,
+                    "settle_status": "pending_audit"
+                  }
+                ],
+                "row_count": 1,
+                "error": null
+              }
+            },
+            "error": null,
+            "elapsed_ms": 139.2
+          },
+          "grades": [
+            {
+              "grader": "schema_map",
+              "passed": true,
+              "severity": "required",
+              "reason": "召回 100%，主干 JOIN 完整",
+              "details": {
+                "recall": 1.0,
+                "all_hit": true,
+                "missing_tables": [],
+                "joins_intact": true,
+                "md_len": 3255
+              }
+            },
+            {
+              "grader": "gold_sql_validity",
+              "passed": true,
+              "severity": "required",
+              "reason": "",
+              "details": {
+                "engine": "postgresql",
+                "row_count": 1
+              }
+            }
+          ],
+          "status": "PASS"
+        }
+      ],
+      "passed": true
+    },
+    {
+      "id": "eval_030",
+      "bucket": "historical_failure",
+      "title": "孤岛表2: IoT传感器过热预警异名外键跨表溯源",
+      "query": "统计触发过热预警传感器告警的设备零部件名称、部署客户名称及最高峰值温度",
+      "status": "PASS",
+      "trial_statuses": [
+        "PASS"
+      ],
+      "pass_at_k": true,
+      "pass_pow_k": true,
+      "failure_reasons": [],
+      "trials": [
+        {
+          "trial": {
+            "case_id": "eval_030",
+            "mode": "component",
+            "trial_index": 0,
+            "output": "",
+            "trace": [
+              {
+                "name": "component.schema_map",
+                "args": {
+                  "query": "统计触发过热预警传感器告警的设备零部件名称、部署客户名称及最高峰值温度",
+                  "top_k": 5,
+                  "token_budget_chars": 3600
+                },
+                "result": "selected=['fact_equipment_telemetry', 'dim_products', 'dim_customers', 'fact_orders', 'fact_returns']",
+                "status": "success"
+              },
+              {
+                "name": "component.gold_sql",
+                "args": {
+                  "sql": "SELECT p.product_name, c.customer_name, COUNT(t.telemetry_id) AS alarm_cnt, MAX(t.peak_temp_c) AS max_temp FROM fact_equipment_telemetry t JOIN dim_products p ON t.part_ref_id = p.product_id JOIN dim_customers c ON t.client_code = c.customer_id WHERE t.alarm_type = '过热预警' GROUP BY p.product_name, c.customer_name;"
+                },
+                "result": "rows=1 error=None",
+                "status": "success"
+              }
+            ],
+            "outcome": {
+              "schema_map": {
+                "actual_tables": [
+                  "fact_equipment_telemetry",
+                  "dim_products",
+                  "dim_customers",
+                  "fact_orders",
+                  "fact_returns"
+                ],
+                "ranked_tables": [
+                  {
+                    "table": "fact_equipment_telemetry",
+                    "score": 0.1486,
+                    "is_bridge": false
+                  },
+                  {
+                    "table": "dim_products",
+                    "score": 0.1434,
+                    "is_bridge": false
+                  },
+                  {
+                    "table": "dim_customers",
+                    "score": 0.127,
+                    "is_bridge": false
+                  },
+                  {
+                    "table": "fact_orders",
+                    "score": 0.0902,
+                    "is_bridge": false
+                  },
+                  {
+                    "table": "fact_returns",
+                    "score": 0.0575,
+                    "is_bridge": false
+                  }
+                ],
+                "backbone_edges": [
+                  "`dim_customers` JOIN `fact_orders` ON `dim_customers.customer_id = fact_orders.customer_id` [来源: semantic_layer | 验证: 7次 | 权重: 4.08]",
+                  "`dim_products` JOIN `fact_returns` ON `dim_products.product_id = fact_returns.product_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
+                  "`fact_orders` JOIN `fact_returns` ON `fact_orders.order_id = fact_returns.order_id` [来源: physical_fk | 验证: 3次 | 权重: 3.39]",
+                  "`dim_customers` JOIN `fact_equipment_telemetry` ON `dim_customers.customer_id = fact_equipment_telemetry.client_code` [来源: inclusion_llm_verified | 验证: 2次 | 权重: 3.1]"
+                ],
+                "edges_rendered": [
+                  true,
+                  true,
+                  true,
+                  true
+                ],
+                "token_budget_chars": 3600,
+                "md_len": 2634
+              },
+              "gold_result": {
+                "ok": true,
+                "engine": "postgresql",
+                "columns": [
+                  "product_name",
+                  "customer_name",
+                  "alarm_cnt",
+                  "max_temp"
+                ],
+                "rows": [
+                  {
+                    "product_name": "智能电控驱动模块",
+                    "customer_name": "上海智行工业集团",
+                    "alarm_cnt": 2,
+                    "max_temp": 102.8
+                  }
+                ],
+                "row_count": 1,
+                "error": null
+              }
+            },
+            "error": null,
+            "elapsed_ms": 105.1
+          },
+          "grades": [
+            {
+              "grader": "schema_map",
+              "passed": true,
+              "severity": "required",
+              "reason": "召回 100%，主干 JOIN 完整",
+              "details": {
+                "recall": 1.0,
+                "all_hit": true,
+                "missing_tables": [],
+                "joins_intact": true,
+                "md_len": 2634
+              }
+            },
+            {
+              "grader": "gold_sql_validity",
+              "passed": true,
+              "severity": "required",
+              "reason": "",
+              "details": {
+                "engine": "postgresql",
+                "row_count": 1
               }
             }
           ],

@@ -1182,28 +1182,46 @@ class SchemaMapEngine:
             return comps
 
         def _shortest_bridge_between(comp_a: Set[str], targets: Set[str]) -> List[str]:
-            """在全库大图上跑多源 BFS，找从 comp_a 到 targets 任意节点的最短路径"""
+            """在全库大图上跑多源带权最短路：先严格保证跳数最少，同跳数按「累计验证边权重 + 枢纽连通度」择优选桥"""
             # 就是说现在的目的是找出comp_a与targets之间的桥接表,这个得从adj拿
             # 方法是comp_a放进队列,队列里每一个元素各自是一条path(所以套了两层[]),后续会添加以初始路径为基础的衍生路径
-            # popleft后查当前起点下path路径里最后一步有没有到达targets,没有说明需要桥接表
-            # 从adj里拿每一个关联表,和当前path拼接放进队列最后面,循环往复,直到发现某一个path能够交接targets里的某一张表,返回该path
+            # pop后查当前起点下path路径里最后一步有没有到达targets,没有说明需要桥接表
+            # 从adj里拿每一个关联表,和当前path拼接放进优先队列,循环往复,直到发现某一个path能够交接targets里的某一张表,返回该path
             # 调用完后桥接表会放进selected_set,重新计算连通分量,此时通过桥接表成功和上一轮在targets的某一张表联通
             # 这一轮comp_a不仅仅有上一轮的comp_a,还有桥接表和targets的某一张表,继续计算其余targets,直到 len(comps) <= 1
-            # 由于是一步一步跳的,拿到的path一定是最短路
-            queue = deque([[start] for start in comp_a])
-            visited = set(comp_a)
-            while queue:
-                path = queue.popleft()
+            # 升级点：18 表复杂图谱下可能存在多条同跳数路径（如核心主订单表 vs 边缘售后工单表均为 2 跳），
+            # 采用 (跳数 hops, -累计边权, -途经节点度数) 字典序最小优先队列，保证最少跳数前提下优先走核心高权重枢纽表！
+            import heapq
+
+            pq: List[Tuple[int, float, int, List[str]]] = [
+                (0, 0.0, 0, [start]) for start in sorted(comp_a)
+            ]
+            heapq.heapify(pq)
+            best_cost: Dict[str, Tuple[int, float, int]] = {
+                start: (0, 0.0, 0) for start in comp_a
+            }
+            while pq:
+                hops, neg_w, neg_deg, path = heapq.heappop(pq)
                 # 看路线最后一步走到哪了
                 curr = path[-1]
+                if (hops, neg_w, neg_deg) > best_cost.get(curr, (hops, neg_w, neg_deg)):
+                    continue
                 #  是否到达目的节点
                 if curr in targets:
                     return path
                 for nb in adj.get(curr, ()):
                     # 去全局关联里找关联表放进队列,也就是路线
-                    if nb not in visited:
-                        visited.add(nb)
-                        queue.append(path + [nb])
+                    if nb in path:
+                        continue
+                    step_w = float(edge_weights.get((curr, nb), 1.0))
+                    cand_cost = (
+                        hops + 1,
+                        round(neg_w - step_w, 6),
+                        neg_deg - len(adj.get(nb, ())),
+                    )
+                    if cand_cost < best_cost.get(nb, (10**9, 0.0, 0)):
+                        best_cost[nb] = cand_cost
+                        heapq.heappush(pq, (cand_cost[0], cand_cost[1], cand_cost[2], path + [nb]))
             return []
 
         # ============ 第 1 步：迭代 BFS 连通补桥 ============

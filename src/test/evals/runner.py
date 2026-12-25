@@ -196,7 +196,11 @@ def tool_step_failed(step: ToolStep) -> bool:
 
 class AgentE2ERunner(ComponentRunner):
     """端到端 Runner：先跑组件级采集，再把 query 发给真实 Agent，补齐 output / trace / route / Agent SQL 结果。"""
-
+    # mode不是用来区分评委的标识,rubric才是
+    # case里不会标明mode,mode在命令行传入,如果是component不会启用ai评委,如果是e2e,两个评委都启用
+    # 在测试的时候是根据,rubric字段是不是空来判断,当前题目要不要ai评委判定
+    # 所以有的时候一道题会有多个评委判定
+    # 一条评测case先在这里进行评测,然后包装TrialRecord,后面交给grader判定
     mode = "e2e"
 
     def __init__(
@@ -227,7 +231,18 @@ class AgentE2ERunner(ComponentRunner):
     def close(self) -> None:
         if not self._loop.is_closed():
             self._loop.close()
-
+    # 在同步的评测主循环里，带着 300 秒限时闹钟，去执行异步的 LangGraph Agent，并一直等到它跑完为止
+    # astream是协程,只能在协程里面await,但是评测方法是普通函数,所以这里新创建了事件循环,把协程放里面去跑
+    # 因为ComponentRunner没有用astream,不需要搞成协程
+    # 那为啥不用asyncio.run,还得创建个事件循环
+    # 如果整个脚本只跑 1 次协程，直接用 asyncio.run() 完全没问题；但在评测里我们要连续 for 循环跑 30 道题，用 asyncio.run() 到第 2 道题就会直接报错崩掉！
+    # 因为asyncio.run底层就是创建事件循环,然后跑协程然后关闭循环
+    # 假设第一道题用asyncio.run跑完,第二道题也用asyncio.run跑,两次创建两个不同的事件循环
+    # 第 2 题去复用 self._session(session指的是agent_session) 里的大模型客户端发请求，结果发现它底层的连接池(http连接池,保持持久的TCP连接)还绑在已经死掉的 Loop_1 上；
+    # 因为self._session是保存在内存的公共数据,里面会存着之前连接连接池的事件循环,由于LOOP1早就关闭了,会报错Event loop is closed
+    # 这里的解决方案就是从始至终只有一个self._loop事件循环
+    # 那问题来了AgentSession什么时候保存的事件循环?
+    # 是在await session.run_lock.acquire()这里加锁的时候内部调用get_running_loop()把当时正在转的那个循环存进锁对象的 self._loop 里
     def run(self, case: EvalCase, trial_index: int = 0) -> TrialRecord:
         # 针对免费层 API (如 Gemini Free Tier 15 RPM) 触发 429 限流时，自动冷却退避重试
         for attempt in range(3):
@@ -235,6 +250,7 @@ class AgentE2ERunner(ComponentRunner):
             trial.mode = self.mode
             t0 = time.perf_counter()
             try:
+                # 若超时就抛异常
                 self._loop.run_until_complete(asyncio.wait_for(self._arun(case, trial), timeout=self._timeout_s))
                 trial.elapsed_ms = round(trial.elapsed_ms + (time.perf_counter() - t0) * 1000, 1)
                 return trial
