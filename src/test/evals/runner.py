@@ -303,15 +303,20 @@ class AgentE2ERunner(ComponentRunner):
 
         session = await self._get_session()
         thread_id = f"eval-{case.id}-t{trial.trial_index}-{uuid.uuid4().hex[:8]}"
+        # ls_run_id 是 LangSmith Run ID 的缩写，也就是给这一次 Agent 运行分配的「LangSmith 追踪身份证号（UUID）」
         ls_run_id = uuid.uuid4()
         # 若当前已在 langsmith.evaluate() 的 Experiment 上下文中，不强行覆盖 root run_id，使整棵 LangGraph 调用树自动挂载到对应 Dataset Example 下
         in_ls_exp = False
         try:
+            # 就是说run_tree指的是langsmith网页点积Trace,点击里面的一条就能看到的树形结构里面保存着模型本次执行的trace,包括工具调用...
+            # 而这里就是拿到tree和拿不到tree的分支
+            # 拿到tree:说明外层正在跑 langsmith.evaluate() 实验，树根已经由官方框架建好了,所以 不写 config["run_id"]，让 Agent 跑出来的那些 model / tools 小步骤直接挂到这棵现成的树底下。
+            # 拿不到tree:说明外面没套 langsmith.evaluate()（比如你单独调 runner.run(case)），当前还没有树,所以执行 config["run_id"] = ls_run_id，用咱们自己生成的 UUID 新起一棵树当树根，并把这个 ID 存进本地 JSON 里备查。
             from langsmith.run_helpers import get_current_run_tree
             in_ls_exp = get_current_run_tree() is not None
         except Exception:
             in_ls_exp = False
-
+        # 这些数据可以在网页上找到,在筛选的时候可以勾选想找到的trace
         config: Dict[str, Any] = {
             "configurable": {"thread_id": thread_id, "user_id": self._user_id},
             "run_name": f"[{case.id}] {case.title}",
@@ -346,6 +351,7 @@ class AgentE2ERunner(ComponentRunner):
                     continue
                 raw_intr = chunk.get("__interrupt__") or chunk.get("interrupts")
                 if raw_intr:
+                    # 只要抓到了中断信号，立刻把标记 interrupted = True 立起来，作为呈给后面 HitlGrader 评委的核心证据。
                     interrupted = True
                     for item in raw_intr:
                         val = item.value if hasattr(item, "value") else item

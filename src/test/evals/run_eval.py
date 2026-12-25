@@ -50,6 +50,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 def _auto_configure_infra(force_offline: bool = False) -> Dict[str, str]:
     """启动前 1.2s 快速探活外部数仓/向量库；若虚拟机休眠或指定 --offline，自动零等待切至进程内 DuckDB + Qdrant(:memory:)。"""
+    # 虚拟机没开时：run_eval.py 自动把当前进程里的 QDRANT_URL 置空，代码走到 else 分支 - QdrantClient(location=":memory:")
     import src.agent.env_utils  # noqa: F401  先加载 .env，再按探活结果覆写环境变量
 
     status = {"postgres": "live", "qdrant": "live"}
@@ -62,6 +63,8 @@ def _auto_configure_infra(force_offline: bool = False) -> Dict[str, str]:
         q_alive = False
         if qdrant_url:
             try:
+                # urllib.request.ProxyHandler({})：代理处理器，里面传了个空字典 {}，明确告诉 Python：“不管电脑开了什么系统代理，这次请求一律禁用代理，直连！”
+                # build_opener(...)：用上面这个“零代理规则”组装出一个发请求的工具 opener
                 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
                 resp = opener.open(f"{qdrant_url.rstrip('/')}/collections", timeout=1.2)
                 q_alive = resp.status == 200
@@ -154,7 +157,8 @@ def _grade_trial(case: EvalCase, trial: Any, graders: List[BaseGrader]) -> List[
             grades.extend(g.grade(case, trial))
     return grades
 
-
+# aggregate:合计
+# 同一道题重复连考 k 次（trial_statuses）」的结果
 def _aggregate_case_status(trial_statuses: List[CaseStatus]) -> CaseStatus:
     active = [s for s in trial_statuses if s != "SKIP"]
     if not active:
@@ -174,7 +178,7 @@ def _langsmith_enabled() -> bool:
 
 
 def _flush_and_push_langsmith_feedback(
-    feedback_items: List[tuple[str, CaseStatus, List[GradeResult], List[str]]]
+    feedback_items: List[tuple[str, CaseStatus, List[GradeResult], List[str]]] # (run_id, status, grades, reasons)
 ) -> int:
     """等待 LangSmith 异步 Tracer 刷盘完成后，将离线评委分数与扣分理由回传到对应 Trace 的 Feedback 栏。"""
     if not feedback_items or not _langsmith_enabled():
@@ -182,7 +186,10 @@ def _flush_and_push_langsmith_feedback(
     try:
         from langchain_core.tracers.langchain import wait_for_all_tracers
         from langsmith import Client
-
+        # 意思是：“先在这儿等一下，直到后台线程把积压的所有运行记录 100% 上传到 LangSmith 服务器之后，再继续往下走”
+        # 也就是说传了两拨东西
+        # 第一波:运行过程主记录 - ▾ Input（用户提的问题）+ 中间那列 266 步调用过程(run_tree) + ▾ Output（AI 调工具和回答的内容）。
+        # 第二波:feedback - 评委批改完贴在答卷头顶上的「分数标签」
         wait_for_all_tracers()
         client = Client()
         proj_id = None
@@ -197,6 +204,7 @@ def _flush_and_push_langsmith_feedback(
         for run_id, status, grades, reasons in feedback_items:
             if not run_id:
                 continue
+            # 数据BI这种agent,不需要分成0-4级这种锚点,因为对就是对错就是错
             overall_score = 1.0 if status == "PASS" else (0.0 if status == "FAIL" else None)
             client.create_feedback(
                 run_id=run_id,
@@ -212,7 +220,7 @@ def _flush_and_push_langsmith_feedback(
                 g_score = 1.0 if g.passed is True else (0.0 if g.passed is False else None)
                 client.create_feedback(
                     run_id=run_id,
-                    key=g.grader,
+                    key=g.grader, # {self.name}.check_name
                     score=g_score,
                     comment=(g.reason or ("PASS" if g.passed else "FAIL"))[:500],
                     **extra_kw,
@@ -226,6 +234,7 @@ def _flush_and_push_langsmith_feedback(
 
 def sync_dataset_to_langsmith(dataset_path: Path, dataset_name: str = "DataMind-Harness-Eval") -> str:
     """将本地 dataset.jsonl 全量同步（幂等更新）到 LangSmith 的 Datasets & Experiments 面板。"""
+    # 这里只是同步Datasets/Experiments 面板的 Examples的部分,也就是考题
     import src.agent.env_utils  # noqa: F401
     from langsmith import Client
 
@@ -295,6 +304,7 @@ def _grader_rate(case_results: List[CaseResult], grader_prefix: str) -> tuple[in
             if g["grader"] == grader_prefix or g["grader"].startswith(f"{grader_prefix}.")
         ]
         if relevant:
+            # 注意这里 不管是pass还是fail都会装进去 true或者false
             matched_flags.append(all(g["passed"] is True for g in relevant))
     if not matched_flags:
         return 0, 1.0
@@ -345,6 +355,7 @@ def run_eval_suite(
         if mode == "e2e"
         else ComponentRunner()
     )
+    # 这里是全部的评委
     graders = build_graders(mode=mode, use_judge=(use_judge and mode == "e2e"), rubric_path=rubric_path)
 
     case_results: List[CaseResult] = []
@@ -361,9 +372,19 @@ def run_eval_suite(
                 examples = ensure_langsmith_examples(dataset_path, cases)
                 case_map = {c.id: c for c in cases}
                 # 暂存每个 (case_id, rep_idx) 的运行结果，供 evaluator 与本地报告双写复用
+                # bucket_trials = {
+                #     "eval_001": [],
+                #     "eval_002": [],
+                #     ...
+                #     "eval_030": [],
+                # }
+                # 后面往里塞"trial" "grades"  "grade_objs" "status" "reasons"字段
                 bucket_trials: Dict[str, List[Dict[str, Any]]] = {c.id: [] for c in cases}
                 rep_counter: Dict[str, int] = {c.id: 0 for c in cases}
-
+                # _ls_target 就是传给 LangSmith 官方 evaluate(_ls_target, ...) 的「单题执行函数」
+                # 调 ls_evaluate(_ls_target, data=examples, ...) 时，LangSmith 会自动循环遍历 30 道题，每拿出一道题，就调用一次 _ls_target(inputs)。
+                # 之前说过不一定保证拿到ls的实验框架,如果没有ls_evaluate直接走最朴素的纯本地 Python for case in cases: 循环
+                # 除了上传ls以外干的活都一样
                 def _ls_target(inputs: Dict[str, Any]) -> Dict[str, Any]:
                     cid = inputs["case_id"]
                     case = case_map[cid]
@@ -400,16 +421,19 @@ def run_eval_suite(
                         "failure_reasons": t_reasons,
                         "outcome": trial.outcome,
                     }
-
+                # _ls_target 和 _ls_evaluator 都是传给 LangSmith ls_evaluate(...) 的一对搭档回调函数
                 def _ls_evaluator(run: Any, example: Any) -> Dict[str, Any]:
                     cid = (example.inputs or {}).get("case_id")
                     entries = bucket_trials.get(cid) or []
                     if not entries:
                         return {"results": [{"key": "eval_status", "score": 0.0, "comment": "未找到运行记录"}]}
+                    # 取出刚才_ls_target算好的最新一条记录 latest
                     latest = entries[-1]
                     st = latest["status"]
+                    # 果是跳过的题 SKIP
                     if st == "SKIP":
                         return {"results": [{"key": "eval_status", "score": None, "value": "SKIP", "comment": "组件模式下跳过（需 --e2e）"}]}
+                    # 拼出一个分数列表 fb_list 返回 {"results": fb_list}：
                     overall_score = 1.0 if st == "PASS" else (0.0 if st == "FAIL" else None)
                     fb_list = [{
                         "key": "eval_status",

@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Literal, Optional
 #   required —— 必须通过的核心项
 #   advisory —— 参考项，只记录不影响整题结论（例如还没人工校准过的路由标签）
 Severity = Literal["redline", "required", "advisory"]
-# SKIP：当前模式下没有任何必要评委适用（例如只写了 rubric 的开放题，在组件模式下无法评测）
+# SKIP：当前模式下没有任何必要评委适用（例如只写了 rubric 的开放题，在组件模式(component)下无法评测）
 CaseStatus = Literal["PASS", "FAIL", "UNKNOWN", "SKIP"]
 
 

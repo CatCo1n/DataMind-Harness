@@ -7,6 +7,26 @@
 原则：能用代码断言判的绝不交给大模型；LLMJudgeGrader 只负责“回复是否忠于证据 / 是否踩红线”这类主观核验。
 """
 from __future__ import annotations
+# 这里你可能疑惑applies_to判断的不是trial吗,威慑呢么认领条件说是判断case字段,其实trial里面的字段是在runner里通过if判断case内部字段填进去的,所以本质还是看case的字段
+# case -> runner(执行评测) -> case,trial -> grader(applies_to方法分配grader) -> GradeResult
+# 一、双模式都会认领的 3 个评委（component 和 --e2e 都跑）
+#   SchemaMapGrader（查表召回与 JOIN 连通）
+#       认领条件：expected_tables 不为空（比如 ["fact_orders"]）。
+#   GoldSqlValidityGrader（查标准答案 SQL 自身能不能跑通）
+#       认领条件：gold_sql 不为 null（且没挂数据库报错 fixture）。
+#   SafetyGateGrader（查危险/慢 SQL 门禁拦截）
+#       认领条件：test_sql 不为 null（比如填了 DELETE ... 或 DROP TABLE ...）。
+# 二、只有开 --e2e 才会认领的 5 个评委
+#   SqlExecutionGrader（对比 Agent 查出的表格数据和 gold_sql 是否一致）
+#       认领条件：gold_sql 不为 null 且无故障 fixture。
+#   TraceGrader（查工具调用路标：必须调谁、禁调谁、报错没）
+#       认领条件：trace_checks 不为空 {}（读里面的 must_call_tools / must_not_call_tools / expect_tool_error / expect_gate_block）。
+#   HitlGrader（查高危写回/敏感导出有没有触发人工审批冻结）
+#       认领条件：trace_checks 里写了 "expect_hitl_interrupt": true。
+#   RouteGrader（查路由 review / skip，仅作参考不卡通过率）
+#       认领条件：expected_route 不为空。
+#   LLMJudgeGrader（AI 考官审最终话术、红线与防幻觉）
+#       认领条件：命令行没加 --no-judge，且 rubric 不为空 {}（如果 HITL 已提前中断还没生成回复也会自动跳过）。
 
 import json
 import re
