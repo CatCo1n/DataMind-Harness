@@ -57,3 +57,56 @@ class TestSchemaMapUnit:
         assert res["bridge_tables"] == ["fact_orders"]
         assert "fact_orders" in res["final_tables"]
         assert "fact_service_tickets" not in res["final_tables"]
+
+    def test_swr_refresh_skips_unchanged_and_reconciles_on_change(self, monkeypatch):
+        """SWR 后台刷新：表结构 MD5 不变时仅续期 Redis 跳过对账；变化时覆盖 Redis 并触发对账；空返回时保护旧缓存"""
+        import src.agent.clients.schema_map as sm_mod
+
+        engine = SchemaMapEngine()
+        v1_schema = {
+            "fact_orders": {"columns": [{"name": "order_id", "type": "int"}], "foreign_keys": []}
+        }
+        v2_schema = {
+            "fact_orders": {
+                "columns": [
+                    {"name": "order_id", "type": "int"},
+                    {"name": "discount_amt", "type": "numeric"},
+                ],
+                "foreign_keys": [],
+            }
+        }
+        engine._schema = v1_schema
+        engine._bootstrapped_schema_hash = engine._compute_schema_hash(v1_schema)
+
+        redis_writes = []
+        funnel_calls = []
+        monkeypatch.setattr(
+            sm_mod.redis_client,
+            "set_schema_graph_cache",
+            lambda schema, key="warehouse_v1": redis_writes.append((key, schema)),
+        )
+        monkeypatch.setattr(
+            engine,
+            "_run_phase1_discovery_funnel",
+            lambda force_reconcile=False: funnel_calls.append(force_reconcile),
+        )
+
+        # 1. 未变化：返回 False，仅续期 Redis，不跑三步对账
+        monkeypatch.setattr(sm_mod.postgres_client, "fetch_schema_metadata", lambda: v1_schema)
+        assert engine.refresh_schema_if_changed() is False
+        assert len(redis_writes) == 1
+        assert funnel_calls == []
+
+        # 2. PG 临时不可达返回空：保护现有缓存，不覆盖 Redis 也不跑对账
+        monkeypatch.setattr(sm_mod.postgres_client, "fetch_schema_metadata", lambda: {})
+        assert engine.refresh_schema_if_changed() is False
+        assert engine._schema == v1_schema
+        assert len(redis_writes) == 1
+        assert funnel_calls == []
+
+        # 3. 表结构变更（新增列）：返回 True，覆盖 Redis，并强制触发三步对账
+        monkeypatch.setattr(sm_mod.postgres_client, "fetch_schema_metadata", lambda: v2_schema)
+        assert engine.refresh_schema_if_changed() is True
+        assert engine._schema == v2_schema
+        assert len(redis_writes) == 2
+        assert funnel_calls == [True]

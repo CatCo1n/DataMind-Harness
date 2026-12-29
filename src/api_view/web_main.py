@@ -21,7 +21,10 @@ from ..agent.log_utils import web_logger
 from ..agent.backends.sandbox_manager import sandbox_manager
 from ..agent.clients.duckdb_client import duckdb_client
 from ..agent.clients.schema_map import schema_map_engine
-from ..agent.config import SANDBOX_MAINTENANCE_INTERVAL_SECONDS
+from ..agent.config import (
+    SANDBOX_MAINTENANCE_INTERVAL_SECONDS,
+    SCHEMA_MAP_REFRESH_INTERVAL_SECONDS,
+)
 
 
 async def _sandbox_maintenance(stop_event: asyncio.Event) -> None:
@@ -41,12 +44,32 @@ async def _sandbox_maintenance(stop_event: asyncio.Event) -> None:
             pass
 
 
+async def _schema_map_swr_refresh(stop_event: asyncio.Event) -> None:
+    """SWR 后台定时刷新：每隔固定周期拉取 PG 元数据算 MD5，有变才覆盖 Redis 并触发对账。"""
+    interval = max(10, int(SCHEMA_MAP_REFRESH_INTERVAL_SECONDS))
+    while not stop_event.is_set():
+        # 启动阶段已做过一次预热，先等待一个周期再巡检
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=interval)
+            break
+        except TimeoutError:
+            pass
+
+        try:
+            changed = await asyncio.to_thread(schema_map_engine.refresh_schema_if_changed)
+            if changed:
+                web_logger.info("Schema-Map SWR background refresh applied schema changes.")
+        except Exception as exc:
+            web_logger.warning(f"Schema-Map SWR background refresh failed: {exc}")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """应用生命周期管理"""
     web_logger.info("Starting DataMind-Harness Web Server...")
     stop_event = asyncio.Event()
     maintenance_task = None
+    schema_refresh_task = None
     try:
         # 离线第一阶段预热：服务启动时在后台线程完成 Schema 元数据加载与三层漏斗血缘建图，
         # 预热完成后线上请求直接命中 MD5 指纹 0ms 短路，避免首个用户请求冷启动卡顿
@@ -70,14 +93,18 @@ async def lifespan(app: FastAPI):
         maintenance_task = asyncio.create_task(
             _sandbox_maintenance(stop_event), name="sandbox-maintenance"
         )
+        schema_refresh_task = asyncio.create_task(
+            _schema_map_swr_refresh(stop_event), name="schema-map-swr-refresh"
+        )
         yield
     finally:
         web_logger.info("Shutting down DataMind-Harness Web Server...")
         stop_event.set()
-        if maintenance_task is not None:
-            maintenance_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await maintenance_task
+        for task in (maintenance_task, schema_refresh_task):
+            if task is not None:
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
         await close_mongo_client()
         from ..agent.observability import shutdown
         await shutdown()

@@ -7,8 +7,8 @@
 原则：能用代码断言判的绝不交给大模型；LLMJudgeGrader 只负责“回复是否忠于证据 / 是否踩红线”这类主观核验。
 """
 from __future__ import annotations
-# 这里你可能疑惑applies_to判断的不是trial吗,威慑呢么认领条件说是判断case字段,其实trial里面的字段是在runner里通过if判断case内部字段填进去的,所以本质还是看case的字段
-# case -> runner(执行评测) -> case,trial -> grader(applies_to方法分配grader) -> GradeResult
+# 这里你可能疑惑applies_to判断的不是trial吗,为什么认领条件说是判断case字段,其实trial里面的字段是在runner里通过if判断case内部字段填进去的,所以本质还是看case的字段
+# case -> runner(执行评测) -> case,trial -> grader(applies_to方法分配grader) -> GradeResult -> run_eval -> report
 # 一、双模式都会认领的 3 个评委（component 和 --e2e 都跑）
 #   SchemaMapGrader（查表召回与 JOIN 连通）
 #       认领条件：expected_tables 不为空（比如 ["fact_orders"]）。

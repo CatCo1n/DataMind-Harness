@@ -127,7 +127,7 @@ class SchemaMapEngine:
         #             {"name": "claim_amount", "type": "NUMERIC(14,2)", "comment": "质量索赔扣款金额"},
         #             {"name": "claim_status", "type": "VARCHAR(32)",   "comment": "索赔状态"},
         #         ],
-        #         "foreign_keys": [],  # <-- 注意：这里物理外键是空的！靠第一阶段探出来后存进 self._relationships
+        #         "foreign_keys": [],
         #     }
         self._schema: Dict[str, Dict[str, Any]] = {}
         # 严格按规范化四元组唯一去重: (left_table, left_col, right_table, right_col) -> dict
@@ -238,9 +238,8 @@ class SchemaMapEngine:
     # ============================================================
 
     def load_schema(self, force_refresh: bool = False) -> Dict[str, Dict[str, Any]]:
-        # 执行完这个函数后关系字典和schema_lineage都是最新状态
-        # 这里由bug,就是表结构变了但是拿的还是redis旧缓存
-        # 这里等着模型报错然后,传force_refresh更新还是太抽象了,得改
+        # 前台读路径永远优先读 Redis 0 延迟，
+        # 后台由 FastAPI lifespan 定时任务每 5 分钟调用 refresh_schema_if_changed() 比对 PG MD5，有变才覆盖 Redis 并触发对账。
         with self._lock:
             if not force_refresh:
                 # 1. 先看 Redis 缓存里有没有存好的表结构
@@ -255,6 +254,41 @@ class SchemaMapEngine:
             redis_client.set_schema_graph_cache(self._schema, "warehouse_v1")
             self._run_phase1_discovery_funnel(force_reconcile=force_refresh)
             return self._schema
+
+    def refresh_schema_if_changed(self) -> bool:
+        """SWR 后台异步刷新探针：直连 PG 拉取最新表结构并比对 MD5。
+
+        - 未变化：仅顺手续期 Redis 缓存防止前台冷过期，直接跳过图重建，返回 False；
+        - 已变化：加锁更新内存 _schema、覆盖 Redis 缓存并触发第一阶段三步对账，返回 True；
+        - PG 临时不可达返回空表结构时：保护现有缓存不被清空，返回 False。
+        """
+        # 网络 I/O 放在锁外执行，避免阻塞前台读路径
+        live_schema = postgres_client.fetch_schema_metadata()
+        if not live_schema:
+            agent_logger.warning("Schema-Map SWR refresh skipped: live metadata is empty.")
+            return False
+
+        live_hash = self._compute_schema_hash(live_schema)
+        with self._lock:
+            if (
+                self._schema
+                and self._bootstrapped_schema_hash
+                and live_hash == self._bootstrapped_schema_hash
+            ):
+                # 表结构未变化：仅续期 Redis TTL，跳过三步对账
+                redis_client.set_schema_graph_cache(live_schema, "warehouse_v1")
+                return False
+
+            old_hash = self._bootstrapped_schema_hash
+            self._schema = live_schema
+            redis_client.set_schema_graph_cache(self._schema, "warehouse_v1")
+            self._run_phase1_discovery_funnel(force_reconcile=True)
+            agent_logger.info(
+                f"Schema-Map SWR refresh detected DDL change "
+                f"({old_hash[:8] if old_hash else 'none'} -> {live_hash[:8]}), "
+                f"reconciled {len(self._schema)} tables / {len(self._relationships)} edges."
+            )
+            return True
 
     def _prune_stale_relationships(self) -> int:
         """对账第 1 步：剪枝死边（剔除最新表结构中已被删除/改名的表、列或已移除的物理外键）"""
@@ -370,7 +404,7 @@ class SchemaMapEngine:
         raw_seeds = raw_data.get("golden_sql_seed", []) or []
         # 老格式：以前 schema_lineage.yaml 里的 golden_sql_seed 是一堆纯 SQL 字符串；
         # 新格式：引入 Qdrant 后变成了带问题和表名的字典 {"question": "...", "sql": "...", "tables": [...]}。
-        # _normalize_golden_sql_seeds就是旧->新的方法
+        # _normalize_golden_sql_seeds就是 旧->新 的方法
         seed_sqls, normalized_golden = self._normalize_golden_sql_seeds(
             raw_seeds, set(self._schema.keys())
         )
@@ -426,6 +460,7 @@ class SchemaMapEngine:
                     pk_targets[t_name] = col_names[0]
 
             # 统计已存在关联的四元组，避免对已知外键重复探查
+            # todo 这里要做优化同一个key可能有物理外键又有逻辑外键
             known_4tuples = set(self._relationships.keys())
             new_discovered_count = 0
 
@@ -996,10 +1031,11 @@ class SchemaMapEngine:
             # 就是为了加频率权重以及复合关联才这么设计的
             # 双向存 Key、收集复合 JOIN 条件、累加边权重
             for pair in ((lt, rt), (rt, lt)):
-                # conds是edge_join_conditions复制
+                # conds是edge_join_conditions的值的部分,由于pair交换位置了,字典里会有双向边,都初始化,里面的conds一样
                 conds = edge_join_conditions.setdefault(pair, [])
                 if cond not in conds:
                     conds.append(cond)
+                # 因为节点之间是双向的 权重也要设置两次
                 edge_weights[pair] = edge_weights.get(pair, 1.0) + freq_boost
 
         joined_conds = {pair: " AND ".join(conds) for pair, conds in edge_join_conditions.items()}
@@ -1043,12 +1079,6 @@ class SchemaMapEngine:
         lowered_q = (query or "").lower()
         seed_set = set(seed_tables or [])
 
-        # 纯硬编码加权还是太抽象了,得改
-        # 1. 离线 LLM 自动补齐“表画像”,让llm写业务描述和同义词.构建Table Card
-        # 2. 向量相似度把每张表的“表名 + 字段 + 注释 + 同义词”拼成一张 Table Card 提前算好向量；
-        # 在线收到 query 时算余弦相似度 cosine_sim(query, table_card)，直接拿这个相似度分数当 PageRank 的 personalization[t]
-        # 3. 相似历史 Golden SQL 召回拿当前 query 去向量库搜历史上最像的 Top-3 黄金 SQL，看它们 FROM / JOIN 了哪几张表，直接给这几张表的 personalization 加超高权重
-        # 在线只编码 1 次 query 向量，同时复用于 Qdrant Table-Card 检索与 Golden-SQL Top-3 检索
         q_vec = qdrant_retriever.embed_text(lowered_q) if lowered_q else None
         table_card_sims: Dict[str, float] = (
             qdrant_retriever.search_table_cards(lowered_q, query_vector=q_vec, top_k=len(tables))
