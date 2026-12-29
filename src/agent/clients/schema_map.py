@@ -41,42 +41,6 @@ Schema-Map 数仓血缘图谱与 Table-Rank 引擎
              放入备选栏并提示大模型“按需替换主干，严禁同时堆叠形成环形重复 JOIN”！
 ================================================================================
 """
-# 为什么第 6 步要做成「迭代 BFS 补桥 + 主干/备选两栏分治」？
-# 1. 为什么不能只补“一座桥”？（防多跳断桥）
-#   如果选出的 Top-5 里有 A、B、C 三个孤岛，或者 A 和 B 之间隔了 X -> Y 两跳桥（它们刚好排在第 6、7 名落选了），
-#   单次找一座桥会漏掉多跳。因此必须用 while 循环检查连通分量 (_get_components)，反复在全图跑多源 BFS，
-#   直到选中集合内部变成 1 个完整的连通分量（或者确认某张表在全库里本来就是真·孤立表）。
-# 2. 为什么不能“简单砍掉环路第 3 条边”，也不能“不加区分全丢给大模型”？
-#   假设关联关系是一个三角形环路：
-#         订单表 (fact_orders)
-#         /            \
-#        /              \
-# 订单明细表 ────────── 退货表 (fact_returns)
-#   - 如果用单起点 BFS 硬砍掉第 3 条边（比如砍掉 订单明细表 ── 退货表）：
-#     当业务刚好需要按“商品明细粒度（order_id AND product_id）”查退货时，大模型看不到这条边，只能绕道订单表按 order_id 连，引发数据扇出放大 Bug！
-#   - 如果把 3 条边混在一起全丢给大模型：
-#     大模型会老老实实把 3 条边全写进同一条 SQL，导致 3 张表连 3 次绕成死圈。
-#   - 终极解法（像手机导航一样分「主路线」与「备选替换路线」两栏）：
-#     用并查集按权重选出 N-1 条无环边放进【1. 默认主干连法】，把剩下的环路边放进【2. 备选替换连法】，
-#     既保证了关键细粒度边 100% 不丢失，又通过显式分栏+防环警告阻止大模型把三角形的 3 条边同时写进一条 SQL！
-
-# 重要:这个大纲最终输出的关联不是看_relationships, _relationships决定graph里的节点边权重,节点边权重产生生成树 决定backbone_edges和alternative_edges
-# _relationships（全库四元组真相源 + verified_count）
-#     ↓ _build_adjacency()
-# adj（邻接表） + joined_conds（复合 ON 条件） + edge_weights（边权重）
-#     ↓ compute_table_rank()
-# 加权 PageRank 排序 → 选出 Top-K 核心表
-#     ↓ resolve_connected_subgraph()
-# ① 多源 BFS 补桥（用 adj 打通孤岛）
-# ② Kruskal 最大生成树（按 edge_weights 排序 + 并查集防环）
-#     → 拆出 backbone_edges（默认无环主干） + alternative_edges（备选替换边）
-#     ↓ build_schema_map_prompt()
-# Aider 二分控预算 → 完整渲染表字段 + 主干/备选 JOIN 路径给大模型
-
-# 你可能觉得饶了好大一圈,一开始不是已经有关联了吗,并非,一开始拿到的是全部的关联数据,而我们需要根据用户query,得到最符合的前K个表,所以需要pagerank算法
-# 所以repomap是每一次提问重新生成,而relationships,能离线生成
-# 第一阶段:根据schema,同步_relationships和schema_lineage.yaml - lifespan
-# 第二阶段:根据relationships,调用_build_adjacency获得关系,compute_table_rank连线,然后获取前k个,resolve_connected_subgraph做bfs+创建生成树,最终获得关系 - 每次提问模型调用工具
 from __future__ import annotations
 
 from collections import deque
@@ -1154,6 +1118,7 @@ class SchemaMapEngine:
                 for nb in adj.get(t, ()):
                     out_weight_sum = sum(edge_weights.get((nb, k), 1.0) for k in adj.get(nb, ())) or 1.0
                     incoming += scores[nb] * (edge_weights.get((nb, t), 1.0) / out_weight_sum)
+                # 可以理解为全概率公式:指定节点的概率 = 跳转的概率*跳转到问题指定节点概率 + 游走的概率*游走到指定节点概率
                 new_scores[t] = (1.0 - damping) * personalization[t] + damping * incoming
             total_s = sum(new_scores.values()) or 1.0
             scores = {k: v / total_s for k, v in new_scores.items()}
@@ -1226,7 +1191,9 @@ class SchemaMapEngine:
             pq: List[Tuple[int, float, int, List[str]]] = [
                 (0, 0.0, 0, [start]) for start in sorted(comp_a)
             ]
+            # heapq 实现的就是小根堆（min-heap）
             heapq.heapify(pq)
+            # best_cost 不是一个全局单值，而是按节点（当前的终点表名）存的字典 dict
             best_cost: Dict[str, Tuple[int, float, int]] = {
                 start: (0, 0.0, 0) for start in comp_a
             }
@@ -1234,6 +1201,7 @@ class SchemaMapEngine:
                 hops, neg_w, neg_deg, path = heapq.heappop(pq)
                 # 看路线最后一步走到哪了
                 curr = path[-1]
+                # 剪枝
                 if (hops, neg_w, neg_deg) > best_cost.get(curr, (hops, neg_w, neg_deg)):
                     continue
                 #  是否到达目的节点
@@ -1275,7 +1243,7 @@ class SchemaMapEngine:
         # ============ 第 2 步：收集集合内所有边，按权重 MST 划分为「主干边」与「备选替换边」 ============
         active_tables = [t for t in ordered_tables if t not in unreachable_tables]
         active_set = set(active_tables)
-
+        # 这一段是 Kruskal 最大生成树分栏前的“收集候选边”
         candidate_edges: List[Dict[str, Any]] = []
         seen_pairs: Set[Tuple[str, str]] = set()
         for u in active_tables:
@@ -1305,6 +1273,7 @@ class SchemaMapEngine:
 
         # 按权重从高到低排序，用并查集 (Union-Find) 选出无环最大生成树主干，其余归入备选替换边
         candidate_edges.sort(key=lambda e: (-e["weight"], e["u"], e["v"]))
+        # 顶层父类字典
         parent = {t: t for t in active_tables}
         # 找顶层父类,并更新parent
         def _find(x: str) -> str:
@@ -1317,6 +1286,7 @@ class SchemaMapEngine:
         alternative_edges: List[str] = []
 
         for edge in candidate_edges:
+            # 一开始拿到的是自己
             ru, rv = _find(edge["u"]), _find(edge["v"])
             if ru != rv:
                 parent[ru] = rv

@@ -53,6 +53,7 @@ from ..observability import measured, event
 #       比如用户教过 Agent 的操作规范：“每次盘点前必须先核实未入库订单”。
 #   用户改口废弃的旧偏好：
 #       比如用户以前偏好“柱状图”，后来改成了“折线图”。旧的“柱状图”偏好不会被真删除，而是打上失效标记 invalidated_at 归档到冷记忆，用来追溯和审计。
+#   还有消息之类的分两份 一份chekpointer(mongosaver),一份mongodb
 # 存储在具体哪里：
 #   物理位置：MongoDB 数据库（LangGraph Store）。
 #   命名空间与 Key：

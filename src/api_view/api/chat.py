@@ -137,6 +137,9 @@ async def stream_chat_response(
     assistant_content = ""
     # 记录这轮调了哪些工具（name、流式拼起来的 args、执行完填进去的 result、running → done 状态）。
     tool_calls_buffer = []
+    # 记录本轮生成的交互式 ECharts 图表组件及最终质检结果，一并持久化到 display_messages
+    charts_buffer: list[dict] = []
+    last_review_result: dict | None = None
     # 流一开始发了 thinking: start 让前端转圈；等第 1 个正文 token 或工具调用到来时，发一次 thinking: end 关掉转圈，然后把开关置 True，避免后面每个字都重复发。
     thinking_emitted = False
     # 记录当前 Harness 阶段
@@ -229,14 +232,30 @@ async def stream_chat_response(
                         todos_sig = json.dumps(todos, ensure_ascii=False, sort_keys=True)
                         if todos_sig != last_todos_sig:
                             last_todos_sig = todos_sig
-                            plan_items = [
-                                {
+                            plan_items = []
+                            for i, t in enumerate(todos):
+                                if isinstance(t, str):
+                                    text = t.strip()
+                                    status = "pending"
+                                elif isinstance(t, dict):
+                                    text = str(
+                                        t.get("content")
+                                        or t.get("task")
+                                        or t.get("title")
+                                        or t.get("description")
+                                        or t.get("text")
+                                        or t.get("name")
+                                        or ""
+                                    ).strip()
+                                    status = str(t.get("status") or "pending")
+                                else:
+                                    text = str(t).strip()
+                                    status = "pending"
+                                plan_items.append({
                                     "id": f"todo-{i}",
-                                    "content": t.get("content", ""),
-                                    "status": t.get("status", "pending"),
-                                }
-                                for i, t in enumerate(todos)
-                            ]
+                                    "content": text or f"步骤 {i + 1}",
+                                    "status": status,
+                                })
                             if plan_items:
                                 yield sse_event("todo_update", {
                                     "phase": "planning",
@@ -281,12 +300,14 @@ async def stream_chat_response(
                                     })
 
                         # 保存当前累积的消息
-                        if assistant_content:
+                        if assistant_content or charts_buffer:
                             display_messages.append({
                                 "id": str(uuid.uuid4()),
                                 "role": "assistant",
                                 "content": assistant_content,
                                 "toolCalls": tool_calls_buffer,
+                                "charts": charts_buffer if charts_buffer else None,
+                                "reviewResult": last_review_result,
                                 "timestamp": datetime.now().isoformat(),
                             })
                         # 保存message,等下一次中断回复请求
@@ -327,6 +348,7 @@ async def stream_chat_response(
                             "criteria": chunk.get("criteria", []),
                             "iteration": chunk.get("iteration", 0),
                         }
+                        last_review_result = review_data
                         harness_trace.append({
                             "type": "review",
                             **review_data,
@@ -431,6 +453,7 @@ async def stream_chat_response(
                         try:
                             chart_payload = json.loads(tool_content)
                             if isinstance(chart_payload, dict) and chart_payload.get("component") == "InteractiveECharts":
+                                charts_buffer.append(chart_payload)
                                 yield sse_event("chart_component", chart_payload)
                         except Exception:
                             pass
@@ -465,12 +488,14 @@ async def stream_chat_response(
                     yield sse_event("token", {"content": content, "source": source})
 
         # ===== 流正常结束 =====
-        if assistant_content:
+        if assistant_content or charts_buffer:
             display_messages.append({
                 "id": str(uuid.uuid4()),
                 "role": "assistant",
                 "content": assistant_content,
                 "toolCalls": tool_calls_buffer if tool_calls_buffer else None,
+                "charts": charts_buffer if charts_buffer else None,
+                "reviewResult": last_review_result,
                 "timestamp": datetime.now().isoformat(),
             })
 

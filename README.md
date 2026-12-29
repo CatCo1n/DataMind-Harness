@@ -21,6 +21,7 @@ DataMind-Harness 面向复杂多表企业数仓的 NL2SQL 取数、统计归因�
 * **第二阶段（在线查询毫秒级召回）**：
   * **三路混合 Personalized PageRank**：融合「标识符/表画像同义词精确匹配 + Qdrant Table-Card 余弦相似度 + Qdrant Top-K 相似 Golden SQL 表加权」构造个性化向量，在血缘图上游走选出核心表；
   * **多源带权最短路自动补桥 + Kruskal 最大生成树防环分栏**：采用 `(跳数 hops, -累计边权, -枢纽连通度)` 优先队列自动补齐孤岛中间桥表（同跳数确定性优选核心主干表而非边缘工单表），并将关联边拆分为 **「🌲 默认主干连法（无环生成树）」** 与 **「🔄 备选替换连法」**，防止三角形环路 `JOIN` 导致金额翻倍；
+  * **SWR 后台异步定时刷新（读路径 0 延迟）**：前台 `load_schema()` 永远优先读 Redis 缓存；FastAPI `lifespan` 启动后台协程 `_schema_map_swr_refresh`（默认每 5 分钟，可配 `SCHEMA_MAP_REFRESH_INTERVAL_SECONDS`），锁外拉取 PG `information_schema` 比对 MD5，表结构未变则仅续期 Redis 跳过对账，检测到 DDL 变更才加锁覆盖缓存并自动触发三步对账（PG 瞬断返回空时保护现有缓存）。
   * **Aider 同款二分查找控预算**：连同内联列采样枚举值在 `token_budget_chars` 内二分寻找最大完整表数 `k`，绝不截断底部的 `JOIN ON` 路径。
 
 ### 2. Harness Engineering 中间件治理栈
@@ -62,6 +63,13 @@ DataMind-Harness 面向复杂多表企业数仓的 NL2SQL 取数、统计归因�
   * `baseline_damping_085`（`damping=0.85` + 无权补桥）：有效通过率 **`72.0%`**（全表命中率 **`69.6%`**）；
   * `v1_current`（`damping=0.65` + 无权补桥）：有效通过率 **`92.0% (+20.0%)`**（全表命中率 **`91.3%`**）；
   * `v2_weighted_bridge`（`damping=0.65` + 多源带权补桥 + 细粒度词根对齐）：有效通过率 **`100.0% (25/25, 较基线 +28.0%)`**，Schema 全表命中率 **`100.0% (+30.4%)`**，修复全部 7 道多跳跨域与严苛预算 Bad Case，**0 回归退化**。
+
+### 6. Next.js 交互式智能 BI 前端工作台（`src/frontend/`）
+基于 **Next.js 16 + React 19 + Tailwind CSS v4 + ECharts** 构建的现代 SaaS 风格 BI 工作台：
+* **Generative UI 交互式 ECharts 图表**：实时消费后端 `chart_component` 事件，支持缩放、悬停明细、导出图片与**点击数据点/「一键下钻」发起二次归因追问**；图表与质检结果持久化至 MongoDB `display_messages`，切换历史会话无缝还原；
+* **Harness 全链路可视化控制面**：顶部实时阶段进度条（`思考 → 规划 → 执行 → 审查 → 完成`）、右上角悬浮任务规划面板（`TodoListPanel`）、可折叠工具调用明细（含 SQL/参数/结果）与 **Harness 独立质检报告卡（`ReviewResultCard`）**；
+* **数仓血缘图谱抽屉（`SchemaDrawer`）**：对接 `GET /api/schema/overview`，支持实时检索 18 张业务表、字段与 27 条血缘边，点击「分析此表」一键提问；
+* **HITL 人工审批与多租户隔离切换**：高危 SQL 写回/敏感导出自动弹出带 SQL 预览的审批卡片（`ApprovalCard`），支持批准/拒绝原位续跑；侧边栏底部内置多用户切换器，支持演示不同 `user_id` 独立会话、独立记忆与独立 Agent 实例。
 
 ---
 
@@ -113,17 +121,26 @@ DataMind-Harness/
     │   ├── tools/                             # BI 核心工具集（Schema-Map / SQL / OLAP / ECharts / 写回）
     │   └── subagents/configs/                 # schema_engineer / python_scientist / report_narrator
     ├── api_view/
-    │   ├── web_main.py                        # FastAPI 入口（含 lifespan Schema-Map 预热、PG 挂载与沙箱维护）
+    │   ├── web_main.py                        # FastAPI 入口（lifespan 预热、SWR 后台定时刷新、PG 挂载与 /api/schema/overview）
     │   ├── agent_loader.py                    # 多租户 AgentSession 双检锁缓存与会话持久化
     │   ├── mongodb_store.py                   # 基于 MongoDB 的 LangGraph BaseStore 实现
     │   └── api/
-    │       ├── chat.py                        # 三模 SSE 流式对话、多模态输入、HITL 中断恢复接口
+    │       ├── chat.py                        # 三模 SSE 流式对话、多模态输入、图表/质检持久化与 HITL 中断恢复接口
     │       └── history.py                     # 会话列表与历史管理接口
+    ├── frontend/                              # Next.js 16 + React 19 + Tailwind v4 + ECharts 智能 BI 工作台
+    │   └── src/
+    │       ├── app/                           # 主工作台入口与全局样式
+    │       ├── components/chat/               # ChatArea / HarnessPhaseBar / TodoListPanel / InteractiveChartCard / ReviewResultCard / ToolCallDisplay
+    │       ├── components/schema/             # SchemaDrawer（18 表与血缘边可视化检索抽屉）
+    │       ├── components/interrupt/          # ApprovalCard / SupplementForm（HITL 人工审批交互）
+    │       ├── components/sidebar/            # Sidebar（历史会话搜索、数仓入口、多租户身份切换器）
+    │       ├── hooks/                         # useChat / useSSE / useHistory
+    │       └── lib/                           # api.ts / sse-parser.ts / approval-view.ts / types.ts
     ├── mcp_server/                            # MCP Server 工具服务
     ├── skills/analytics/metric-attribution/   # 核心指标波动拆解与归因分析 Skill
     └── test/
         ├── conftest.py                        # 全局 pytest 懒加载 Fixture
-        ├── unit/                              # 纯逻辑单元测试（18 项，0 外部依赖：并发双检锁 / SQL 门禁 / Schema-Map 带权选桥 / Eval 契约）
+        ├── unit/                              # 纯逻辑单元测试（19 项，0 外部依赖：并发双检锁 / SQL 门禁 / Schema-Map 带权选桥与 SWR / Eval 契约）
         ├── integration/                       # 真实 PG16 + Redis + Qdrant 基础设施集成测试
         └── evals/                             # 工业级 5 层解耦 AI Agent Eval 评测体系（对接 LangSmith Experiments）
             ├── dataset.jsonl                  # 30 条八桶黄金评测集
@@ -151,13 +168,21 @@ Copy-Item .env.example .env
 
 （若使用外部 PostgreSQL 16 数仓，可执行 `src/agent/clients/init_warehouse.sql` 初始化 18 张业务表；未启动外部 PG / Redis / Qdrant / Docker 时均可自动降级本地运行。）
 
-### 2. 启动 FastAPI 服务
+### 2. 启动 FastAPI 后端服务（8000 端口）
 ```powershell
-.\.venv\Scripts\uvicorn src.api_view.web_main:app --host 0.0.0.0 --port 8000 --reload
+.\.venv\Scripts\python.exe -m uvicorn src.api_view.web_main:app --host 0.0.0.0 --port 8000 --reload
 ```
-服务启动时，`lifespan` 会自动完成 **Schema-Map 第一阶段预热（含 Qdrant 向量同步）**、**DuckDB 零拷贝挂载 PG** 与 **沙箱预热池初始化**。
+服务启动时，`lifespan` 会自动完成 **Schema-Map 第一阶段预热（含 Qdrant 向量同步）**、**SWR 后台定时刷新协程启动**、**DuckDB 零拷贝挂载 PG** 与 **沙箱预热池初始化**。
 
-### 3. 运行测试与 AI Agent 评测
+### 3. 启动 Next.js BI 前端工作台（3000 端口）
+```powershell
+cd src/frontend
+npm install
+npm run dev
+```
+浏览器打开 `http://localhost:3000` 即可使用（本地开发自动直连后端 SSE 端口保证实时流式刷新，其余 API 自动代理至 `http://localhost:8000`）。
+
+### 4. 运行测试与 AI Agent 评测
 
 ```powershell
 # 1. 运行全量纯逻辑单元测试（0 外部依赖）
@@ -175,10 +200,10 @@ Copy-Item .env.example .env
 .\.venv\Scripts\python.exe src/test/evals/run_eval.py --e2e --cases eval_001,eval_011,eval_017 --name e2e_smoke
 ```
 
-### 4. 核心 HTTP 接口
+### 5. 核心 HTTP 接口
 * `POST /api/chat/stream`：SSE 流式对话接口（支持纯文本与 `images` 多模态输入，返回 `text/event-stream`）
 * `POST /api/chat/{thread_id}/resume`：HITL 人工审批中断恢复接口
 * `GET /api/chat/{thread_id}/state`：查询会话当前是否处于审批中断状态
-* `GET /api/chat/{thread_id}/history`：拉取会话展示历史消息
+* `GET /api/chat/{thread_id}/history`：拉取会话展示历史消息（含图表与质检结果）
+* `GET /api/schema/overview`：获取当前数仓 18 张业务表、字段及血缘边概览
 * `GET /api/download/{filename}`：下载沙箱生成的分析报告或数据产物
-* `GET /health`：服务健康检查

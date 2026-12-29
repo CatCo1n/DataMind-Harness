@@ -146,6 +146,42 @@ async def download_file(filename: str):
     )
 
 
+@app.get("/api/schema/overview")
+async def get_schema_overview():
+    """返回当前数仓表清单、字段数、中文描述与血缘边统计，供前端数仓血缘抽屉展示"""
+    schema = await asyncio.to_thread(schema_map_engine.load_schema)
+    profiles = schema_map_engine._table_profiles or {}
+    tables = []
+    for table_name in sorted(schema.keys()):
+        meta = schema[table_name] or {}
+        prof = profiles.get(table_name) or {}
+        cols = meta.get("columns", []) or []
+        tables.append({
+            "name": table_name,
+            "description": prof.get("business_description") or meta.get("description") or "",
+            "column_count": len(cols),
+            "columns": [c.get("name", "") for c in cols[:12]],
+            "synonyms": (prof.get("synonyms") or [])[:6],
+        })
+    edges = [
+        {
+            "left_table": rel.get("left_table", ""),
+            "left_col": rel.get("left_col", ""),
+            "right_table": rel.get("right_table", ""),
+            "right_col": rel.get("right_col", ""),
+            "source": rel.get("source", "physical_fk"),
+            "verified_count": rel.get("verified_count", 1),
+        }
+        for rel in (schema_map_engine._relationships or {}).values()
+    ]
+    return {
+        "table_count": len(tables),
+        "edge_count": len(edges),
+        "tables": tables,
+        "edges": edges,
+    }
+
+
 @app.get("/")
 async def root():
     return {"message": "DataMind-Harness 智能 BI 与数据科学 Agent API", "version": "1.0.0"}

@@ -29,9 +29,9 @@ from .memory.keeper import MemoryKeeper
 from .memory.prompts import MAIN_SYSTEM_PROMPT, MEMORY_USAGE_PROMPT
 
 # 项目路径
-PROJECT_ROOT = Path(__file__).parent.parent.parent
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 SKILLS_DIR = PROJECT_ROOT / "src" / "skills"
-MEMORY_DIR = Path(__file__).parent / "memory"
+MEMORY_DIR = Path(__file__).resolve().parent / "memory"
 
 
 def _upload_project_to_sandbox(sandbox) -> bool:
@@ -248,7 +248,7 @@ def create_main_agent(
         agent_logger.warning(
             f"Managed Docker sandbox unavailable ({e}), falling back to LocalShell"
         )
-        sandbox_backend = LocalShellBackend(virtual_mode=True)
+        sandbox_backend = LocalShellBackend(root_dir=PROJECT_ROOT, virtual_mode=True)
         from .backends.sandbox_holder import set_sandbox
         set_sandbox(None, user_context.user_id)
 
@@ -528,6 +528,11 @@ def create_main_agent(
     # ===== 7. 创建 Agent =====
     # 自定义渐进披露支持中文路径；不再把全部 SKILL.md 放入系统提示。
     # skills=None 防止框架与本项目双重加载；文件仍由原同步/恢复中间件准备。
+    memory_file = (
+        "/workspace/src/src/agent/memory/AGENTS.md"
+        if managed_sandbox
+        else "/src/agent/memory/AGENTS.md"
+    )
     agent = create_deep_agent(
         model=llm,
         tools=all_tools,
@@ -535,7 +540,7 @@ def create_main_agent(
         middleware=middlewares,
         subagents=subagents if subagents else None,
         skills=None,
-        memory=[str(MEMORY_DIR / "AGENTS.md")],
+        memory=[memory_file],
         backend=composite_backend,
         interrupt_on=INTERRUPT_ON_TOOLS,# 需要人工介入的工具
         checkpointer=checkpointer,
