@@ -13,7 +13,7 @@ def execution_signals(state):
     calls = []
     for m in messages:
         for call in getattr(m, "tool_calls", []) or []:
-            name = call.get("name", "").lower()
+            name = (call.get("name") or "").lower()
             calls.append(name)
             if name != "execute_readonly_sql" and any(
                 word in name

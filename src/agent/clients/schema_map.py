@@ -1367,9 +1367,20 @@ class SchemaMapEngine:
                 col_strs = []
                 for c in meta.get("columns", []):
                     c_name, c_type = c["name"], c["type"]
+                    allowed_vals = c.get("allowed_values") or []
+                    c_comment = str(c.get("comment", "") or "").strip()
                     s_vals = samples_map.get(c_name)
-                    if s_vals:
-                        col_strs.append(f"{c_name}({c_type}, 例:{'/'.join(str(v) for v in s_vals[:3])})")
+                    extras = []
+                    if allowed_vals:
+                        # 来自 PG 原生 ENUM / CHECK 约束的权威值域
+                        extras.append(f"允许:{'/'.join(str(v) for v in allowed_vals)}")
+                    elif s_vals:
+                        extras.append(f"例:{'/'.join(str(v) for v in s_vals[:3])}")
+                    # 若没有数据库权威枚举但有列注释，原样交给 LLM 自行理解（超长则截断，绝不整段丢弃）
+                    if not allowed_vals and c_comment and c_comment != c_name:
+                        extras.append(c_comment if len(c_comment) <= 48 else c_comment[:45] + "...")
+                    if extras:
+                        col_strs.append(f"{c_name}({c_type}, {', '.join(extras)})")
                     else:
                         col_strs.append(f"{c_name}({c_type})")
                 cols = ", ".join(col_strs)

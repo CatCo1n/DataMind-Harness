@@ -253,6 +253,7 @@ def create_main_agent(
         set_sandbox(None, user_context.user_id)
 
     # deepagents >= 0.7 要求传入已初始化的 Backend 实例，
+    # Docker 沙箱是临时的，容器一回收/重建，里面写的文件就全丢了
     # /memories/ 和 /persisted-skills/ 这两个路径根本不在 Docker 容器里，它们是给大模型看的“假路径（虚拟路径）”
     # 情况 1（真进 Docker 容器硬盘）： 大模型调 write_file("/workspace/run.py", "print(1)") → 分拣员一看：不是那两个特殊前缀 → 交给 default（Docker 沙箱）→ 真正在 Docker 容器硬盘里生成了 /workspace/run.py，你进容器 ls /workspace 能看到它。
     # 情况 2（压根不进 Docker 容器，直接截胡存进 MongoDB）： 大模型调 write_file("/memories/pref.md", "老板只看毛利率") → 分拣员一看：是 /memories/ 开头→ 不碰 Docker 容器，直接拦截交给 StoreBackend，变成一条 MongoDB 记录存进数据库里了
@@ -402,7 +403,7 @@ def create_main_agent(
     # 官方中间件:
     # # ─── 1. 核心底座中间件（Core Scaffolding） ───
     # 1. FilesystemMiddleware
-    #    # 提供沙箱/本地文件系统的底层读写执行工具（ls/cat/write/edit）与权限校验
+    #    # 提供本地沙箱/本地文件系统的底层读写执行工具（ls/cat/write/edit）与权限校验
     #
     # 2. SubAgentMiddleware
     #    # 提供 task 工具，支持向子 Agent 委派任务与上下文隔离

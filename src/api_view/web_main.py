@@ -63,44 +63,47 @@ async def _schema_map_swr_refresh(stop_event: asyncio.Event) -> None:
             web_logger.warning(f"Schema-Map SWR background refresh failed: {exc}")
 
 
+async def _startup_warmup() -> None:
+    """后台非阻塞启动预热：不卡住 Uvicorn 监听 8000 端口。"""
+    try:
+        schema = await asyncio.to_thread(schema_map_engine.load_schema)
+        web_logger.info(
+            f"Schema-Map Phase 1 warmed up: {len(schema)} tables, "
+            f"{len(schema_map_engine._relationships)} lineage relationships."
+        )
+    except Exception as exc:
+        web_logger.warning(f"Schema-Map startup warmup skipped due to error: {exc}")
+
+    try:
+        pg_attached = await asyncio.to_thread(duckdb_client.attach_postgres)
+        web_logger.info(f"DuckDB OLAP ready (pg_attached={pg_attached})")
+    except Exception as exc:
+        web_logger.warning(f"DuckDB PostgreSQL attach skipped: {exc}")
+
+    try:
+        await asyncio.to_thread(sandbox_manager.ensure_warm_pool)
+    except Exception as exc:
+        web_logger.warning(f"Sandbox warm pool warmup skipped: {exc}")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """应用生命周期管理"""
     web_logger.info("Starting DataMind-Harness Web Server...")
     stop_event = asyncio.Event()
-    maintenance_task = None
-    schema_refresh_task = None
+    warmup_task = asyncio.create_task(_startup_warmup(), name="startup-warmup")
+    maintenance_task = asyncio.create_task(
+        _sandbox_maintenance(stop_event), name="sandbox-maintenance"
+    )
+    schema_refresh_task = asyncio.create_task(
+        _schema_map_swr_refresh(stop_event), name="schema-map-swr-refresh"
+    )
     try:
-        # 离线第一阶段预热：服务启动时在后台线程完成 Schema 元数据加载与三层漏斗血缘建图，
-        # 预热完成后线上请求直接命中 MD5 指纹 0ms 短路，避免首个用户请求冷启动卡顿
-        try:
-            schema = await asyncio.to_thread(schema_map_engine.load_schema)
-            web_logger.info(
-                f"Schema-Map Phase 1 warmed up: {len(schema)} tables, "
-                f"{len(schema_map_engine._relationships)} lineage relationships."
-            )
-        except Exception as exc:
-            web_logger.warning(f"Schema-Map startup warmup skipped due to error: {exc}")
-
-        # DuckDB 零拷贝只读挂载 PostgreSQL（若 PG 在线则直查真实数仓；离线则自动回退内置 8 张演示表）
-        try:
-            pg_attached = await asyncio.to_thread(duckdb_client.attach_postgres)
-            web_logger.info(f"DuckDB OLAP ready (pg_attached={pg_attached})")
-        except Exception as exc:
-            web_logger.warning(f"DuckDB PostgreSQL attach skipped: {exc}")
-
-        await asyncio.to_thread(sandbox_manager.ensure_warm_pool)
-        maintenance_task = asyncio.create_task(
-            _sandbox_maintenance(stop_event), name="sandbox-maintenance"
-        )
-        schema_refresh_task = asyncio.create_task(
-            _schema_map_swr_refresh(stop_event), name="schema-map-swr-refresh"
-        )
         yield
     finally:
         web_logger.info("Shutting down DataMind-Harness Web Server...")
         stop_event.set()
-        for task in (maintenance_task, schema_refresh_task):
+        for task in (warmup_task, maintenance_task, schema_refresh_task):
             if task is not None:
                 task.cancel()
                 with suppress(asyncio.CancelledError):

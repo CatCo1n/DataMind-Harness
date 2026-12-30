@@ -39,7 +39,7 @@ DEFAULT_WAREHOUSE_SCHEMA: Dict[str, Dict[str, Any]] = {
             {"name": "region", "type": "VARCHAR(32)", "comment": "所在区域"},
             {"name": "credit_score", "type": "NUMERIC(5,2)", "comment": "信用评分 (0-100)"},
             {"name": "lead_time_days", "type": "INT", "comment": "标准交期天数"},
-            {"name": "status", "type": "VARCHAR(16)", "comment": "合作状态 (active/suspended)"},
+            {"name": "status", "type": "VARCHAR(16)", "comment": "合作状态 (active/suspended/review_hold)"},
         ],
         "foreign_keys": [],
     },
@@ -425,6 +425,52 @@ class PostgresClient:
                         schema_map[t_name]["foreign_keys"].append(
                             {"column": col_name, "ref_table": ref_table, "ref_column": ref_col}
                         )
+
+                # 4. 查询数据库权威枚举约束：原生 PG ENUM 类型 (pg_enum) + CHECK 约束 (pg_constraint)
+                col_allowed: Dict[tuple[str, str], List[str]] = {}
+                try:
+                    # 4.1 原生 PG ENUM 类型
+                    cur.execute(
+                        """
+                        SELECT c.relname, a.attname, e.enumlabel
+                        FROM pg_class c
+                        JOIN pg_namespace n ON n.oid = c.relnamespace
+                        JOIN pg_attribute a ON a.attrelid = c.oid
+                        JOIN pg_enum e ON e.enumtypid = a.atttypid
+                        WHERE n.nspname = 'public' AND a.attnum > 0 AND NOT a.attisdropped
+                        ORDER BY c.relname, a.attname, e.enumsortorder
+                        """
+                    )
+                    for t_name, c_name, label in cur.fetchall():
+                        col_allowed.setdefault((t_name, c_name), []).append(str(label))
+
+                    # 4.2 CHECK 约束（通过 pg_constraint.conkey 精确绑定到对应列，不靠猜）
+                    import re
+                    cur.execute(
+                        """
+                        SELECT t.relname, a.attname, pg_get_constraintdef(c.oid)
+                        FROM pg_constraint c
+                        JOIN pg_class t ON t.oid = c.conrelid
+                        JOIN pg_namespace n ON n.oid = t.relnamespace
+                        JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY(c.conkey)
+                        WHERE n.nspname = 'public' AND c.contype = 'c' AND array_length(c.conkey, 1) = 1
+                        """
+                    )
+                    for t_name, c_name, cdef in cur.fetchall():
+                        vals = re.findall(r"'([^']+)'", str(cdef))
+                        if vals:
+                            bucket = col_allowed.setdefault((t_name, c_name), [])
+                            for v in vals:
+                                if v not in bucket:
+                                    bucket.append(v)
+                except Exception as exc:
+                    agent_logger.debug(f"Introspect PG enum/check constraints skipped: {exc}")
+
+                for t_name, t_entry in schema_map.items():
+                    for col in t_entry.get("columns", []):
+                        allowed = col_allowed.get((t_name, col["name"]))
+                        if allowed:
+                            col["allowed_values"] = allowed
             conn.close()
             return schema_map or dict(DEFAULT_WAREHOUSE_SCHEMA)
         except Exception as exc:
@@ -493,6 +539,108 @@ class PostgresClient:
             except Exception:
                 pass
             return {"engine": "postgresql", "error": str(exc), "rows": []}
+
+    def execute_writeback_update(
+        self,
+        table_name: str,
+        record_key: str,
+        updates: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """受控业务库写回（已通过 HITL 人工审批）：校验表名/列名白名单 + 参数化 UPDATE 落盘"""
+        import re
+
+        ident_re = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
+        tbl = (table_name or "").strip()
+        if not ident_re.match(tbl):
+            return {"status": "error", "error": f"非法表名: {table_name}"}
+        if not isinstance(updates, dict) or not updates:
+            return {"status": "error", "error": "updates 必须为非空 JSON 对象"}
+
+        # 解析 record_key（支持 "supplier_id=203" 或 "order_id=1004 AND status='pending'"）
+        cond_parts = [p.strip() for p in re.split(r"\s+AND\s+", (record_key or "").strip(), flags=re.I) if p.strip()]
+        if not cond_parts:
+            return {"status": "error", "error": "record_key 不能为空（必须指定 WHERE 主键条件）"}
+
+        where_clauses: List[str] = []
+        where_params: List[Any] = []
+        for part in cond_parts:
+            m = re.fullmatch(r"([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(.+)", part)
+            if not m:
+                return {"status": "error", "error": f"record_key 格式非法，请使用 '列名=值': {part}"}
+            col, raw_val = m.group(1), m.group(2).strip()
+            if (raw_val.startswith("'") and raw_val.endswith("'")) or (raw_val.startswith('"') and raw_val.endswith('"')):
+                val: Any = raw_val[1:-1]
+            else:
+                try:
+                    val = int(raw_val)
+                except ValueError:
+                    try:
+                        val = float(raw_val)
+                    except ValueError:
+                        val = raw_val
+            where_clauses.append(f'"{col}" = %s')
+            where_params.append(val)
+
+        # 白名单校验：表与所有涉及列必须真实存在
+        schema = self.fetch_schema_metadata()
+        if tbl not in schema:
+            return {"status": "error", "error": f"表不存在: {tbl}"}
+        col_meta_map = {c["name"]: c for c in schema[tbl].get("columns", [])}
+        valid_cols = set(col_meta_map.keys())
+
+        set_clauses: List[str] = []
+        set_params: List[Any] = []
+        for col, val in updates.items():
+            if not ident_re.match(col) or col not in valid_cols:
+                return {"status": "error", "error": f"表 {tbl} 中不存在列: {col}"}
+            # 仅依据数据库权威约束（PG ENUM / CHECK 约束）做硬校验，不靠正则猜注释
+            allowed_vals = col_meta_map[col].get("allowed_values") or []
+            if allowed_vals and str(val) not in allowed_vals:
+                return {
+                    "status": "error",
+                    "requires_user_clarification": True,
+                    "error": (
+                        f"字段 {tbl}.{col} 的值 '{val}' 不在数据库约束允许范围 {allowed_vals} 内，已拒绝写入。"
+                        f"严禁自行编造或替用户拍板替换状态，请向用户列出合法枚举 {allowed_vals} 并反问确认后再执行写回。"
+                    ),
+                    "allowed_values": allowed_vals,
+                }
+            set_clauses.append(f'"{col}" = %s')
+            set_params.append(val)
+
+        for part in cond_parts:
+            col = part.split("=", 1)[0].strip()
+            if col not in valid_cols:
+                return {"status": "error", "error": f"WHERE 条件列 {col} 不存在于表 {tbl}"}
+
+        conn = self._get_connection()
+        if conn is None:
+            return {"status": "error", "error": "PostgreSQL 当前不可连接，无法执行写回落盘"}
+
+        sql = f'UPDATE "{tbl}" SET {", ".join(set_clauses)} WHERE {" AND ".join(where_clauses)} RETURNING *'
+        try:
+            with conn.cursor() as cur:
+                cur.execute(sql, set_params + where_params)
+                affected = cur.rowcount
+                columns = [desc[0] for desc in cur.description] if cur.description else []
+                rows = [dict(zip(columns, r)) for r in cur.fetchall()]
+            conn.commit()
+            conn.close()
+            return {
+                "status": "success",
+                "engine": "postgresql",
+                "table_name": tbl,
+                "record_key": record_key,
+                "affected_rows": affected,
+                "updated_rows": rows,
+            }
+        except Exception as exc:
+            try:
+                conn.rollback()
+                conn.close()
+            except Exception:
+                pass
+            return {"status": "error", "engine": "postgresql", "error": str(exc)}
 
 
 # 全局单例

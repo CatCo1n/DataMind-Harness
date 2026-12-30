@@ -270,11 +270,12 @@ def resolve_subagent_tools(configs: list[dict], all_tools: list[BaseTool]) -> li
         interrupt_on = _parse_interrupt_on(config)
 
         # 校验 output_format 契约结构（非法则记录错误，仍继续创建但契约不注入）
+        # 没有对子agent输出做schema校验
         output_contract = ""
         if _validate_output_format(config):
             output_contract = build_output_contract_prompt(config)
 
-        # 构建子Agent规格字典
+        # 构建子Agent规格字典,字段名固定
         subagent_spec = {
             "name": config["name"],
             "description": config["description"],

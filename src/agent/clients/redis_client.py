@@ -120,6 +120,23 @@ class RedisClient:
         except Exception:
             pass
 
+    def invalidate_sql_cache(self) -> int:
+        """业务库写回后清空 SQL 查询结果缓存，避免后续读到脏数据"""
+        removed = 0
+        if self._redis is not None:
+            try:
+                keys = list(self._redis.scan_iter(match="datamind:sql_cache:*", count=200))
+                if keys:
+                    removed += int(self._redis.delete(*keys) or 0)
+            except Exception as exc:
+                agent_logger.warning(f"Redis invalidate_sql_cache failed: {exc}")
+        with self._lock:
+            mem_keys = [k for k in self._memory_fallback if k.startswith("datamind:sql_cache:")]
+            for k in mem_keys:
+                self._memory_fallback.pop(k, None)
+                removed += 1
+        return removed
+
     # ============================================================
     # 2. Schema-Map (PageRank 图谱) 缓存
     # ============================================================

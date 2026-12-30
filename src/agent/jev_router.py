@@ -161,4 +161,5 @@ def build_review_router(options):
     if provider != "deepseek":
         raise ValueError("REVIEW_ROUTER_PROVIDER must be deepseek or jev")
     from .config import get_llm
+    # 说是ds,其实用的还是我自己配置的模型,或者jev
     return get_llm(thinking=False, timeout=timeout, max_retries=0, max_tokens=400)

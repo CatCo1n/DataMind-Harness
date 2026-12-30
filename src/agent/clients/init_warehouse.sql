@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS dim_suppliers (
     region         VARCHAR(32),
     credit_score   NUMERIC(5,2),
     lead_time_days INT,
-    status         VARCHAR(16)
+    status         VARCHAR(16) CHECK (status IN ('active', 'suspended', 'review_hold'))
 );
 COMMENT ON TABLE dim_suppliers IS '供应商维度表（评级、交期承诺、合格率）';
 COMMENT ON COLUMN dim_suppliers.supplier_id IS '供应商唯一主键';
@@ -39,7 +39,7 @@ COMMENT ON COLUMN dim_suppliers.supplier_name IS '供应商名称';
 COMMENT ON COLUMN dim_suppliers.region IS '供应商所在大区';
 COMMENT ON COLUMN dim_suppliers.credit_score IS '供应商信用评分';
 COMMENT ON COLUMN dim_suppliers.lead_time_days IS '平均交货周期(天)';
-COMMENT ON COLUMN dim_suppliers.status IS '合作状态(active/suspended)';
+COMMENT ON COLUMN dim_suppliers.status IS '合作状态(active/suspended/review_hold)';
 
 -- 3. 商品与零部件维度表
 CREATE TABLE IF NOT EXISTS dim_products (

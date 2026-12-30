@@ -45,9 +45,9 @@ class SandboxCircuitBreakerMiddleware(AgentMiddleware):
     def name(self) -> str:
         return "SandboxCircuitBreakerMiddleware"
 
-    def _is_sandbox_tool(self, tool_name: str) -> bool:
+    def _is_sandbox_tool(self, tool_name: str | None) -> bool:
         """判断工具是否依赖沙箱"""
-        return tool_name.lower() in self.SANDBOX_TOOLS
+        return (tool_name or "").lower() in self.SANDBOX_TOOLS
     # 这个叫做工具环绕拦截钩子,他包裹的是工具调用
     async def awrap_tool_call(
         self,

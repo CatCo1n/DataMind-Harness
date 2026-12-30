@@ -419,7 +419,7 @@ async def stream_chat_response(
                 # 工具跑完后（无论是正常查出数据，还是报错返回异常信息），Tools 节点会吐出一个 ToolMessage
                 # 与if tool_call_chunks互斥,这个是大模型toolcall,下面是调用完毕
                 if token_type == "tool":
-                    tool_name = getattr(token, "name", "unknown")
+                    tool_name = getattr(token, "name", None) or "unknown"
                     tool_content = content if isinstance(content, str) else str(content)
                     # 更新 buffer 中对应工具的状态
                     for tc in tool_calls_buffer:

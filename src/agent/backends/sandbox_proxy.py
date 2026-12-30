@@ -27,6 +27,8 @@ class SandboxBackendProxy(BaseSandbox):
     def __init__(self, backend: Optional[BaseSandbox] = None):
         self._backend = backend
         self._lock = RLock()
+        # skills_sync.py 和 user_skills_restore.py 里比较 generation != self._last_sandbox_generation。
+        # 目的：发现代次变了 = 底层换了全新空容器 → 立刻 invalidate() 清掉已同步缓存，强制把内置和用户 Skills 重新灌进新容器。
         self._generation = 0
 
     @property

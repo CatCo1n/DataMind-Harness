@@ -95,7 +95,7 @@ def _build_gemini_openai_chat_model(common_kwargs: dict):
         temperature=LLM_TEMPERATURE,
     )
 
-
+# thinking:控制 大模型 是否开启「深度思考 / 思维链（CoT）」的开关
 def get_llm(*, thinking: bool = True, timeout: float | None = None,
             max_retries: int = 4, max_tokens: int = LLM_MAX_TOKENS):
     """获取主/辅助 LLM 实例。

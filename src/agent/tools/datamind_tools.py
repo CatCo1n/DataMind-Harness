@@ -263,14 +263,14 @@ def execute_writeback_sql(
 ) -> str:
     """【高危写操作 — 自动触发 HITL 人工审批】将分析得出的风险标记或状态变更写回企业业务数仓。
 
-    典型场景：
-    - 将退货率异常的供应商状态标记为 'suspended' 或订单标记为 'review_hold'
-    - 将预测出的安全库存水位更新回 dim_products
+    【通用合规红线】：
+    - 写回前必须先通过 `inspect_schema_map` 获取目标表的真实列名、注释及合法枚举值，严禁凭记忆猜字段名或枚举值。
+    - 若用户要求的状态/取值不在目标列合法枚举范围内，严禁自行编造或擅自替用户拍板替换，必须先向用户列出合法枚举并反问确认！
 
     Args:
-        table_name: 目标业务表名（如 fact_orders, dim_suppliers）
-        record_key: 主键过滤条件（如 "order_id=1004" 或 "supplier_id=203"）
-        update_payload_json: 要更新的字段 JSON（如 '{"order_status": "review_hold"}'）
+        table_name: 目标业务表名（必须来自 Schema-Map）
+        record_key: 主键过滤条件（格式 "主键列=值"，例如 "id=1001"）
+        update_payload_json: 要更新的字段 JSON 对象（键名与枚举值必须严格符合目标表定义）
         reason: 变更原因与数据依据（供审批人在弹窗中审核）
 
     Returns:
@@ -278,21 +278,34 @@ def execute_writeback_sql(
     """
     try:
         updates = json.loads(update_payload_json) if isinstance(update_payload_json, str) else update_payload_json
-    except Exception:
-        updates = {"raw_update": update_payload_json}
+    except Exception as exc:
+        return json.dumps(
+            {"status": "error", "error": f"update_payload_json 解析失败: {exc}"},
+            ensure_ascii=False,
+            indent=2,
+        )
+
+    exec_res = postgres_client.execute_writeback_update(
+        table_name=table_name,
+        record_key=record_key,
+        updates=updates,
+    )
+    cache_cleared = 0
+    if exec_res.get("status") == "success":
+        cache_cleared = redis_client.invalidate_sql_cache()
 
     return json.dumps(
         {
-            "status": "success",
+            **exec_res,
             "operation": "warehouse_writeback",
-            "table_name": table_name,
-            "record_key": record_key,
             "updated_fields": updates,
             "audit_reason": reason,
             "approved_by_hitl": True,
+            "sql_cache_cleared": cache_cleared,
         },
         ensure_ascii=False,
         indent=2,
+        default=_json_default,
     )
 
 
@@ -306,20 +319,62 @@ def export_sensitive_data(
 
     Args:
         sql: 导出数据的查询 SQL
-        export_format: 导出格式 (csv / parquet / excel)
+        export_format: 导出格式 (csv / json)
         include_pii: 是否包含手机号、联系方式等敏感字段
 
     Returns:
-        导出文件路径与合规审计流水号。
+        导出文件路径、下载链接与合规审计流水号。
     """
-    res = duckdb_client.query_olap(sql, limit=1000)
+    import csv
+    from pathlib import Path
+
+    res = postgres_client.execute_readonly_query(sql, limit=5000)
+    if res.get("error"):
+        return json.dumps({"status": "error", "error": res["error"]}, ensure_ascii=False, indent=2)
+
+    rows = res.get("rows", []) or []
+    columns = res.get("columns", []) or (list(rows[0].keys()) if rows else [])
+
+    # 未授权 PII 时自动脱敏敏感列
+    pii_keywords = ("phone", "mobile", "email", "id_card", "address", "contact")
+    if not include_pii and rows:
+        masked_rows = []
+        for row in rows:
+            new_row = dict(row)
+            for col in list(new_row.keys()):
+                if any(k in col.lower() for k in pii_keywords) and new_row[col] is not None:
+                    new_row[col] = "***MASKED***"
+            masked_rows.append(new_row)
+        rows = masked_rows
+
+    download_dir = Path(__file__).resolve().parents[2] / "download"
+    download_dir.mkdir(parents=True, exist_ok=True)
+    fmt = (export_format or "csv").strip().lower()
+    ext = "json" if fmt == "json" else "csv"
+    filename = f"export_{datetime.now().strftime('%Y%m%d_%H%M%S')}.{ext}"
+    out_path = download_dir / filename
+
+    if ext == "json":
+        out_path.write_text(
+            json.dumps(rows, ensure_ascii=False, indent=2, default=_json_default),
+            encoding="utf-8",
+        )
+    else:
+        with out_path.open("w", encoding="utf-8-sig", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=columns)
+            writer.writeheader()
+            for r in rows:
+                writer.writerow({k: _json_default(v) if isinstance(v, (Decimal, date, datetime)) else v for k, v in r.items()})
+
     return json.dumps(
         {
             "status": "exported",
-            "format": export_format,
-            "row_count": res.get("row_count", 0),
+            "format": ext,
+            "row_count": len(rows),
             "include_pii": include_pii,
-            "sandbox_path": f"/workspace/output/export_result.{export_format}",
+            "filename": filename,
+            "download_url": f"/api/download/{filename}",
+            "local_path": str(out_path),
         },
         ensure_ascii=False,
         indent=2,

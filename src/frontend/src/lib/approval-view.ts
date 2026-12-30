@@ -51,8 +51,11 @@ function actionFrom(
 
   if (name === "execute_writeback_sql") {
     fields.push(
+      { label: "目标表", value: text(args.table_name) },
+      { label: "主键条件 (WHERE)", value: text(args.record_key), isCode: true },
+      { label: "更新字段 (SET)", value: text(args.update_payload_json), isCode: true },
       { label: "执行 SQL", value: text(args.sql), isCode: true },
-      { label: "业务说明", value: text(args.reason, args.description) }
+      { label: "审批依据", value: text(args.reason, args.description) }
     );
   } else if (name === "export_sensitive_data") {
     fields.push(
