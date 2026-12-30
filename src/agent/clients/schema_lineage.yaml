@@ -11,9 +11,9 @@ relationships:
   right_table: fact_order_promotions
   right_col: campaign_id
   source: physical_fk
-  verified_count: 3
+  verified_count: 4
   inclusion_ratio: 1.0
-  last_verified_at: '2026-12-24T20:38:00'
+  last_verified_at: '2026-12-30T19:56:05'
 - left_table: dim_carriers
   left_col: carrier_id
   right_table: fact_shipments
@@ -43,9 +43,9 @@ relationships:
   right_table: fact_orders
   right_col: customer_id
   source: semantic_layer
-  verified_count: 23
+  verified_count: 27
   inclusion_ratio: 1.0
-  last_verified_at: '2026-12-30T17:46:50'
+  last_verified_at: '2026-12-30T19:42:39'
 - left_table: dim_customers
   left_col: customer_id
   right_table: fact_service_tickets
@@ -75,9 +75,9 @@ relationships:
   right_table: fact_order_items
   right_col: product_id
   source: physical_fk
-  verified_count: 25
+  verified_count: 27
   inclusion_ratio: 1.0
-  last_verified_at: '2026-12-30T19:14:43'
+  last_verified_at: '2026-12-30T19:49:21'
 - left_table: dim_products
   left_col: product_id
   right_table: fact_purchase_orders
@@ -91,17 +91,17 @@ relationships:
   right_table: fact_returns
   right_col: product_id
   source: physical_fk
-  verified_count: 26
+  verified_count: 29
   inclusion_ratio: 1.0
-  last_verified_at: '2026-12-30T19:14:45'
+  last_verified_at: '2026-12-30T19:24:45'
 - left_table: dim_products
   left_col: supplier_id
   right_table: dim_suppliers
   right_col: supplier_id
   source: semantic_layer
-  verified_count: 47
+  verified_count: 51
   inclusion_ratio: 1.0
-  last_verified_at: '2026-12-30T19:14:45'
+  last_verified_at: '2026-12-30T19:37:05'
 - left_table: dim_suppliers
   left_col: supplier_id
   right_table: fact_ap_settlements
@@ -163,33 +163,33 @@ relationships:
   right_table: fact_orders
   right_col: order_id
   source: physical_fk
-  verified_count: 18
+  verified_count: 22
   inclusion_ratio: 1.0
-  last_verified_at: '2026-12-30T17:46:41'
+  last_verified_at: '2026-12-30T19:49:21'
 - left_table: fact_order_items
   left_col: order_id
   right_table: fact_returns
   right_col: order_id
   source: sql_ast_mined
-  verified_count: 20
+  verified_count: 21
   inclusion_ratio: 1.0
-  last_verified_at: '2026-12-30T19:14:43'
+  last_verified_at: '2026-12-30T19:36:16'
 - left_table: fact_order_items
   left_col: product_id
   right_table: fact_returns
   right_col: product_id
   source: sql_ast_mined
-  verified_count: 28
+  verified_count: 31
   inclusion_ratio: 1.0
-  last_verified_at: '2026-12-30T19:14:43'
+  last_verified_at: '2026-12-30T19:36:16'
 - left_table: fact_order_promotions
   left_col: order_id
   right_table: fact_orders
   right_col: order_id
   source: physical_fk
-  verified_count: 3
+  verified_count: 4
   inclusion_ratio: 1.0
-  last_verified_at: '2026-12-24T20:38:00'
+  last_verified_at: '2026-12-30T19:56:05'
 - left_table: fact_orders
   left_col: order_id
   right_table: fact_quality_claims
@@ -203,9 +203,9 @@ relationships:
   right_table: fact_returns
   right_col: order_id
   source: physical_fk
-  verified_count: 18
+  verified_count: 20
   inclusion_ratio: 1.0
-  last_verified_at: '2026-12-30T17:46:50'
+  last_verified_at: '2026-12-30T19:24:42'
 - left_table: fact_orders
   left_col: order_id
   right_table: fact_shipments
@@ -1524,3 +1524,132 @@ golden_sql_seed:
   - dim_products
   - dim_suppliers
   - fact_returns
+- question: ''
+  sql: "SELECT \n    c.region,\n    COUNT(DISTINCT o.order_id) AS total_orders,\n\
+    \    SUM(o.gross_amount) AS total_gross_amount,\n    SUM(o.shipping_fee) AS total_shipping_fee,\n\
+    \    SUM(oi.quantity * oi.unit_price) AS total_item_amount,\n    SUM(oi.line_profit)\
+    \ AS total_line_profit,\n    COALESCE(SUM(r.refund_amount), 0) AS total_refund_amount,\n\
+    \    -- 净利润 = 订单明细毛利 - 退款金额 - 物流运费\n    SUM(oi.line_profit) - COALESCE(SUM(r.refund_amount),\
+    \ 0) - SUM(o.shipping_fee) AS net_profit,\n    -- 净利率 = 净利润 / 订单毛交易额 (gross_amount)\n\
+    \    ROUND((SUM(oi.line_profit) - COALESCE(SUM(r.refund_amount), 0) - SUM(o.shipping_fee))\
+    \ / NULLIF(SUM(o.gross_amount), 0) * 100, 2) AS net_profit_rate_pct,\n    -- 退货率\
+    \ = 退款金额 / 订单毛交易额 (gross_amount)\n    ROUND(COALESCE(SUM(r.refund_amount), 0)\
+    \ / NULLIF(SUM(o.gross_amount), 0) * 100, 2) AS return_rate_pct\nFROM fact_orders\
+    \ o\nJOIN dim_customers c ON o.customer_id = c.customer_id\nJOIN fact_order_items\
+    \ oi ON o.order_id = oi.order_id\nLEFT JOIN fact_returns r ON o.order_id = r.order_id\
+    \ AND oi.product_id = r.product_id\nGROUP BY c.region\nORDER BY net_profit_rate_pct\
+    \ ASC;"
+  tables:
+  - dim_customers
+  - fact_order_items
+  - fact_orders
+  - fact_returns
+- question: ''
+  sql: "SELECT \n    s.supplier_id,\n    s.supplier_name,\n    p.category,\n    p.product_name,\n\
+    \    r.defect_reason,\n    COUNT(r.return_id) AS return_count,\n    SUM(r.refund_amount)\
+    \ AS total_refund_amount\nFROM fact_returns r\nJOIN dim_products p ON r.product_id\
+    \ = p.product_id\nJOIN dim_suppliers s ON p.supplier_id = s.supplier_id\nGROUP\
+    \ BY s.supplier_id, s.supplier_name, p.category, p.product_name, r.defect_reason\n\
+    ORDER BY total_refund_amount DESC;"
+  tables:
+  - dim_products
+  - dim_suppliers
+  - fact_returns
+- question: ''
+  sql: "SELECT \n    s.supplier_id,\n    s.supplier_name,\n    SUM(r.refund_amount)\
+    \ AS total_refund_amount,\n    COUNT(r.return_id) AS total_return_count,\n   \
+    \ STRING_AGG(DISTINCT r.defect_reason, '；') AS defect_reasons,\n    STRING_AGG(DISTINCT\
+    \ p.product_name, '；') AS products\nFROM fact_returns r\nJOIN dim_products p ON\
+    \ r.product_id = p.product_id\nJOIN dim_suppliers s ON p.supplier_id = s.supplier_id\n\
+    GROUP BY s.supplier_id, s.supplier_name\nORDER BY total_refund_amount DESC;"
+  tables:
+  - dim_products
+  - dim_suppliers
+  - fact_returns
+- question: ''
+  sql: "SELECT \n    c.region,\n    COUNT(DISTINCT o.order_id) AS total_orders,\n\
+    \    SUM(o.gross_amount) AS total_gmv,\n    SUM(o.shipping_fee) AS total_shipping,\n\
+    \    SUM(o.discount_amount) AS total_discount,\n    SUM(i.line_profit) AS total_gross_profit,\n\
+    \    COALESCE(SUM(r.refund_amount), 0) AS total_refund,\n    -- 净利率 = (总毛利 - 物流费\
+    \ - 退款额) / 总GMV\n    ROUND(CAST((SUM(i.line_profit) - SUM(o.shipping_fee) - COALESCE(SUM(r.refund_amount),\
+    \ 0)) / NULLIF(SUM(o.gross_amount), 0) AS NUMERIC), 4) AS net_profit_margin,\n\
+    \    -- 退货率 = 退款额 / 总GMV\n    ROUND(CAST(COALESCE(SUM(r.refund_amount), 0) / NULLIF(SUM(o.gross_amount),\
+    \ 0) AS NUMERIC), 4) AS return_rate\nFROM dim_customers c\nJOIN fact_orders o\
+    \ ON c.customer_id = o.customer_id\nJOIN fact_order_items i ON o.order_id = i.order_id\n\
+    LEFT JOIN fact_returns r ON o.order_id = r.order_id AND i.product_id = r.product_id\n\
+    GROUP BY c.region\nORDER BY net_profit_margin DESC;"
+  tables:
+  - dim_customers
+  - fact_order_items
+  - fact_orders
+  - fact_returns
+- question: ''
+  sql: "SELECT \n    s.supplier_id,\n    s.supplier_name,\n    SUM(r.refund_amount)\
+    \ AS total_refund_amount,\n    COUNT(r.return_id) AS total_returns\nFROM fact_returns\
+    \ r\nJOIN dim_products p ON r.product_id = p.product_id\nJOIN dim_suppliers s\
+    \ ON p.supplier_id = s.supplier_id\nGROUP BY s.supplier_id, s.supplier_name\n\
+    ORDER BY total_refund_amount DESC;"
+  tables:
+  - dim_products
+  - dim_suppliers
+  - fact_returns
+- question: ''
+  sql: "SELECT \n    o.order_id,\n    o.order_no,\n    o.order_date,\n    c.customer_name,\n\
+    \    c.region,\n    o.gross_amount,\n    o.shipping_fee,\n    o.discount_amount,\n\
+    \    o.order_status\nFROM fact_orders o\nJOIN dim_customers c ON o.customer_id\
+    \ = c.customer_id\nORDER BY o.order_date DESC;"
+  tables:
+  - dim_customers
+  - fact_orders
+- question: ''
+  sql: "SELECT \n    i.order_id,\n    o.order_no,\n    p.product_name,\n    p.category,\n\
+    \    i.quantity,\n    i.unit_price,\n    i.line_profit,\n    r.refund_amount,\n\
+    \    r.defect_reason\nFROM fact_order_items i\nJOIN fact_orders o ON i.order_id\
+    \ = o.order_id\nJOIN dim_products p ON i.product_id = p.product_id\nLEFT JOIN\
+    \ fact_returns r ON i.order_id = r.order_id AND i.product_id = r.product_id\n\
+    ORDER BY i.order_id DESC;"
+  tables:
+  - dim_products
+  - fact_order_items
+  - fact_orders
+  - fact_returns
+- question: ''
+  sql: "SELECT \n    s.supplier_id,\n    s.supplier_name,\n    s.region,\n    s.credit_score,\n\
+    \    s.lead_time_days,\n    s.status,\n    STRING_AGG(DISTINCT p.product_name,\
+    \ ', ') AS supplied_products\nFROM dim_suppliers s\nLEFT JOIN dim_products p ON\
+    \ s.supplier_id = p.supplier_id\nGROUP BY s.supplier_id, s.supplier_name, s.region,\
+    \ s.credit_score, s.lead_time_days, s.status\nORDER BY s.supplier_id;"
+  tables:
+  - dim_products
+  - dim_suppliers
+- question: ''
+  sql: "SELECT \n    o.order_id,\n    o.order_no,\n    o.order_date,\n    c.customer_name,\n\
+    \    c.region,\n    o.gross_amount,\n    o.shipping_fee,\n    o.discount_amount,\n\
+    \    o.order_status\nFROM fact_orders o\nJOIN dim_customers c ON o.customer_id\
+    \ = c.customer_id\nORDER BY o.order_id DESC;"
+  tables:
+  - dim_customers
+  - fact_orders
+- question: ''
+  sql: "SELECT \n    p.category,\n    ROUND(SUM(i.quantity * i.unit_price), 2) AS\
+    \ total_sales,\n    ROUND(SUM(i.line_profit), 2) AS total_profit,\n    ROUND(SUM(i.line_profit)\
+    \ / NULLIF(SUM(i.quantity * i.unit_price), 0) * 100, 2) AS profit_margin_pct\n\
+    FROM fact_order_items i\nJOIN dim_products p ON i.product_id = p.product_id\n\
+    JOIN fact_orders o ON i.order_id = o.order_id\nWHERE o.order_status = 'paid'\n\
+    GROUP BY p.category\nORDER BY total_sales DESC;"
+  tables:
+  - dim_products
+  - fact_order_items
+  - fact_orders
+- question: ''
+  sql: "SELECT \n    c.campaign_id,\n    c.campaign_name,\n    c.channel,\n    c.budget_amount,\n\
+    \    c.start_date,\n    c.end_date,\n    COUNT(DISTINCT p.order_id) AS associated_orders_count,\n\
+    \    COALESCE(SUM(p.subsidy_amount), 0) AS total_subsidy_amount,\n    COALESCE(SUM(o.gross_amount),\
+    \ 0) AS total_gross_gmv\nFROM dim_campaigns c\nLEFT JOIN fact_order_promotions\
+    \ p ON c.campaign_id = p.campaign_id\nLEFT JOIN fact_orders o ON p.order_id =\
+    \ o.order_id\nGROUP BY c.campaign_id, c.campaign_name, c.channel, c.budget_amount,\
+    \ c.start_date, c.end_date\nORDER BY c.campaign_id;"
+  tables:
+  - dim_campaigns
+  - fact_order_promotions
+  - fact_orders

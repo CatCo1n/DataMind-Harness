@@ -174,7 +174,6 @@ class ReviewPolicy:
         return ReviewRoute(decision="review", reason="路由不可用或输出无效，保守审查")
 
     def finish(self, state, route, source):
-        # 是不是“外部调用方本轮亲手显式传入的”，而不是上一轮系统自动留下的历史残留？
         explicit = bool(state.get("rubric")) and not state.get("_harness_rubric_source") and not state.get("_active_rubric")
         # state["rubric"]一开始肯定是空的,是在这里compose后循环拿到的
         # 只要 route.decision != "skip"（即 "review" 或 "uncertain"），就调用 compose_rubric 拼出质检标准；否则 rubric = ""
@@ -214,6 +213,26 @@ class ReviewPolicy:
         )
 
     def start(self, state):
+        # 流程: 第 1 轮查数 → 第 2 轮说你好
+        # 第 1 轮：业务查询 rubric=None | _harness_rubric_source=None | _active_rubric=None
+        # if self.explicit(state):rubric 为空 → False，不进。
+        # 调用 self.finish
+        # explicit = False + route.decision != "skip" → rubric = compose_rubric(...)
+        # reset_grading(rubric) → 写入 _active_rubric = "固定底线..."；
+        # not explicit and rubric 成立 → 写入 rubric = "固定底线..."、_harness_rubric_source = "auto"。
+        # 第二轮:
+        # 1. if self.explicit(state): 三个条件逐个判：
+        #   bool(state["rubric"]) → True（有残留）
+        #   not state["_harness_rubric_source"] → False（因为是 "auto"）
+        #   not state["_active_rubric"] → False（因为是 "固定底线..."）
+        #   结果为 False → 成功识破这是上一轮残留，不会被误当成调用方本轮手工传的 rubric！
+        # route = self.rule(state) 命中问候语正则 → 返回 ReviewRoute(decision="skip")。
+        # self.finish(state, route, "rule")
+        # explicit = False；+ route.decision == "skip" → 新 rubric = ""；
+        # reset_grading("") → 写入 _active_rubric = ""；
+        # 覆写 rubric = ""、_harness_rubric_source = ""。更新
+
+        # explicit 表示 “本轮的 rubric 是外部调用方亲手显式传进来的”（比如 Eval 评测脚本或单测调 agent.invoke({"messages": [...], "rubric": "必须检查XX"})），而不是系统自动拼的。
         if self.explicit(state):
             return self.finish(state, ReviewRoute(decision="review", reason="调用方提供标准"), "explicit")
         route = self.rule(state)

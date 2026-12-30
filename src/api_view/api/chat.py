@@ -114,12 +114,11 @@ async def stream_chat_response(
         event('hitl.resume', approved=any(d.get('type')=='approve' for d in decisions if isinstance(d,dict)),
               rejected=any(d.get('type')=='reject' for d in decisions if isinstance(d,dict)))
 
-    # 加载已有消息（恢复场景）或初始化
+    # 构造本次输入（display_messages 必须在拿到 session.run_lock 之后再读，防止同会话双窗口并发引发 Lost Update 覆盖）
+    user_msg_record: dict | None = None
     if resume_data:
-        display_messages = await agent_loader.get_display_messages(thread_id)
         current_input = Command(resume=resume_data)
     else:
-        display_messages = await agent_loader.get_display_messages(thread_id)
         image_urls = _normalize_image_urls(images)
         user_msg_record = {
             "id": str(uuid.uuid4()),
@@ -129,7 +128,6 @@ async def stream_chat_response(
         }
         if image_urls:
             user_msg_record["images"] = image_urls
-        display_messages.append(user_msg_record)
         user_content = _build_user_content(message, image_urls)
         current_input = {"messages": [{"role": "user", "content": user_content}]}
 
@@ -181,6 +179,11 @@ async def stream_chat_response(
     runtime_tokens = bind_runtime(user_id, agent_loader.store)
 
     try:
+        # 在用户级串行锁内读取最新 display_messages，避免双窗口同会话并发覆盖彼此的展示记录
+        display_messages = await agent_loader.get_display_messages(thread_id)
+        if user_msg_record is not None:
+            display_messages.append(user_msg_record)
+
         # 发射“深度思考”事件（前端展示思考动画）
         yield sse_event("thinking", {"status": "start"})
 

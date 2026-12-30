@@ -2,6 +2,7 @@
 
 import { useMemo } from "react";
 import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { Bot, User } from "lucide-react";
 import { ChatMessage, ChartComponentData } from "@/lib/types";
 import ToolCallDisplay from "./ToolCallDisplay";
@@ -134,7 +135,31 @@ export default function MessageBubble({
           </div>
         ) : (
           <div className="text-sm markdown-body">
-            <ReactMarkdown>{cleanContent}</ReactMarkdown>
+            <ReactMarkdown
+              remarkPlugins={[remarkGfm]}
+              components={{
+                table: ({ children }) => (
+                  <div className="my-2.5 overflow-x-auto rounded-lg border border-gray-200">
+                    <table className="min-w-full border-collapse text-xs">{children}</table>
+                  </div>
+                ),
+                thead: ({ children }) => (
+                  <thead className="bg-slate-50 text-gray-700">{children}</thead>
+                ),
+                th: ({ children }) => (
+                  <th className="border-b border-gray-200 px-3 py-2 text-left font-semibold whitespace-nowrap">
+                    {children}
+                  </th>
+                ),
+                td: ({ children }) => (
+                  <td className="border-b border-gray-100 px-3 py-1.5 text-gray-700 whitespace-nowrap">
+                    {children}
+                  </td>
+                ),
+              }}
+            >
+              {cleanContent}
+            </ReactMarkdown>
           </div>
         )}
 

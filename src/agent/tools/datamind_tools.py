@@ -161,6 +161,22 @@ def generate_echarts_schema(
     x_data = [str(r.get(x_field, i)) for i, r in enumerate(rows) if isinstance(r, dict)]
     y_data = [r.get(y_field, 0) for r in rows if isinstance(r, dict)]
 
+    is_pie = chart_type == "pie"
+    series_item: dict[str, Any] = {
+        "name": y_field,
+        "type": "bar" if chart_type == "waterfall" else chart_type,
+        "data": (
+            [{"name": x, "value": y} for x, y in zip(x_data, y_data)]
+            if is_pie
+            else y_data
+        ),
+        "emphasis": {"focus": "series"},
+    }
+    if is_pie:
+        series_item["radius"] = ["36%", "64%"]
+        series_item["center"] = ["50%", "52%"]
+        series_item["label"] = {"formatter": "{b}: {d}%"}
+
     component_schema = {
         "component": "InteractiveECharts",
         "chart_type": chart_type,
@@ -171,18 +187,12 @@ def generate_echarts_schema(
         },
         "echarts_option": {
             "title": {"text": title, "left": "center"},
-            "tooltip": {"trigger": "axis" if chart_type != "pie" else "item"},
+            "tooltip": {"trigger": "item" if is_pie else "axis"},
+            "legend": {"bottom": 4} if is_pie else None,
             "toolbox": {"feature": {"saveAsImage": {}, "dataZoom": {}, "restore": {}}},
             "xAxis": {"type": "category", "data": x_data} if chart_type not in ("pie", "radar") else None,
             "yAxis": {"type": "value"} if chart_type not in ("pie", "radar") else None,
-            "series": [
-                {
-                    "name": y_field,
-                    "type": "bar" if chart_type == "waterfall" else chart_type,
-                    "data": y_data,
-                    "emphasis": {"focus": "series"},
-                }
-            ],
+            "series": [series_item],
         },
         "drilldown": {
             "enabled": bool(drilldown_target),
