@@ -7,7 +7,7 @@ from typing import Optional, List, Literal, Dict
 from pydantic import BaseModel, Field
 from datetime import datetime
 from enum import Enum
-
+#
 
 class UserPreferences(BaseModel):
     """用户偏好与动态指标字典模型（WARM 层投影）"""
