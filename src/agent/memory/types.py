@@ -45,7 +45,7 @@ def _parse_iso(text: str) -> Optional[datetime]:
 def new_id(prefix: str = "mem") -> str:
     return f"{prefix}_{uuid.uuid4().hex[:12]}"
 
-
+# 不管是程序记忆,语义记忆,情节记忆都是用MemoryItem结构化的,靠 item.type 和 namespace = ("memories", user_id, item.type) 区分。
 @dataclass
 class MemoryItem:
     """一条记忆。"""

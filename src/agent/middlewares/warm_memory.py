@@ -3,6 +3,8 @@ import asyncio
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import SystemMessage
 from ..memory.keeper import MemoryKeeper
+from ..memory import scoring
+from ..memory.types import PROCEDURAL
 from ..log_utils import middleware_logger
 from ..observability import measured, event
 
@@ -65,10 +67,81 @@ WARM_MEMORY_SLOT = "<!-- LIVE_USER_MEMORY -->"
 # 下一次对话大模型思考前，中间件自动从该 MongoDB 集合读取偏好，拼成一段简要文本（如 - 图表类型偏好：折线图），
 # 直接塞进 System Prompt 的 <!-- LIVE_USER_MEMORY --> 插槽中。
 class WarmMemoryMiddleware(AgentMiddleware):
+    # 程序记忆自动预召回门槛：至少命中 2 个 2-gram/英文词 且综合分 >= 0.35，防止单字误命中污染闲聊
+    _MIN_PROCEDURAL_OVERLAP = 2
+    _MIN_PROCEDURAL_SCORE = 0.35
+    _MAX_PROCEDURAL_HITS = 2
+
     def __init__(self, store=None, user_id="default_user"):
         # 这个store是在agent_loader初始化的MongoDBStore
         self._store = store
         self._user_id = user_id
+        # 本轮对话预召回的程序记忆文本（before_agent 每轮算 1 次，整轮 ReAct 复用，保 KV Cache 且 access_count 只 +1）
+        self._turn_procedural_block: str = ""
+        # 本轮实际注入给主模型的完整记忆上下文（供 Grader 共享，避免 Grader 看不到 SOP 误判主模型“编造 SOP”）
+        self._last_injected_brief: str = ""
+
+    def get_turn_memory_context(self) -> str:
+        """返回本轮实际注入给主模型的 WARM 记忆与预召回 SOP（供 ReviewExecutionGate 同步给 Grader）。"""
+        text = (self._last_injected_brief or "").strip()
+        if not text or text == "（暂无跨会话记忆）":
+            return ""
+        return text
+
+    def _recall_procedural_for_turn(self, state) -> str:
+        """每轮对话开始前按当前用户问题精准预召回相关 SOP（0 额外 LLM 调用）。"""
+        self._turn_procedural_block = ""
+        if self._store is None:
+            return ""
+        try:
+            from ..harness import latest_human_text
+
+            query = (latest_human_text(state.get("messages", [])) or "").strip()
+            if len(query) < 4:
+                return ""
+            keeper = MemoryKeeper(self._store, self._user_id)
+            hits = keeper.search(
+                query,
+                k=self._MAX_PROCEDURAL_HITS,
+                types=(PROCEDURAL,),
+                touch=False,
+            )
+            if not hits:
+                return ""
+
+            # 二次精确过滤：必须命中 >= 2 个有意义的词元（中文 2-gram 或英文词），避免库里只有 1 条时单字归一化成 1.0 误召回
+            q_terms = {t for t in scoring.tokenize(query) if len(t) >= 2}
+            matched = []
+            for item, score in hits:
+                if score < self._MIN_PROCEDURAL_SCORE:
+                    continue
+                doc_terms = {t for t in scoring.tokenize(item.searchable_text()) if len(t) >= 2}
+                if len(q_terms & doc_terms) >= self._MIN_PROCEDURAL_OVERLAP:
+                    matched.append(item)
+
+            if not matched:
+                return ""
+
+            # 仅对真正注入本轮的 SOP 做 1 次 touch() 强化
+            lines = ["\n### 与本轮任务相关的历史操作规程（SOP，请严格遵守）"]
+            for item in matched:
+                item.touch()
+                keeper.put(item)
+                lines.append(f"- {item.content}")
+            self._turn_procedural_block = "\n".join(lines)
+            event("memory.procedural_recall", hits=len(matched))
+            return self._turn_procedural_block
+        except Exception as exc:
+            middleware_logger.warning(f"Procedural memory recall failed: {exc}")
+            return ""
+
+    def before_agent(self, state, runtime):
+        self._recall_procedural_for_turn(state)
+        return None
+
+    async def abefore_agent(self, state, runtime):
+        await asyncio.to_thread(self._recall_procedural_for_turn, state)
+        return None
 
     # 之所以不一开始直接塞进系统提示此是因为,可能这一轮用户偏好改了,那么下一轮就应该用新的偏好,所以每轮都装配
     # skill_catalog也是一样的道理,这一轮新下载了一个skill,那么下一轮必须让模型看到
@@ -87,9 +160,13 @@ class WarmMemoryMiddleware(AgentMiddleware):
                 # 每条偏好都有独立的 ID、置信度、来源证据（evidence）和版本失效标记。
                 keeper.migrate_legacy_preferences()
                 # 从 Store 检索偏好并生成摘要字符串
-                brief = keeper.build_warm_brief()[:4000] or brief
+                warm_text = keeper.build_warm_brief()
+                if self._turn_procedural_block:
+                    warm_text = (warm_text + self._turn_procedural_block).strip()
+                brief = warm_text[:4000] or brief
             except Exception as exc:
                 middleware_logger.warning(f"Warm memory unavailable: {exc}")
+        self._last_injected_brief = brief
         event('memory.inject', characters=len(brief))
         # Preserve structured system-message blocks added by other middleware.
         message = request.system_message

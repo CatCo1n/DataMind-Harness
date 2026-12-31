@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse
 
 from .api.chat import router as chat_router
 from .api.history import router as history_router
+from .api.memories import router as memories_router
 from .web_config import close_mongo_client
 from ..agent.log_utils import web_logger
 from ..agent.backends.sandbox_manager import sandbox_manager
@@ -130,6 +131,7 @@ app.add_middleware(
 
 app.include_router(chat_router)
 app.include_router(history_router)
+app.include_router(memories_router)
 
 DOWNLOAD_DIR = Path(__file__).resolve().parent.parent / "download"
 DOWNLOAD_DIR.mkdir(exist_ok=True)

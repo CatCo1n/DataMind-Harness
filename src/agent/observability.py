@@ -308,7 +308,7 @@ class MetadataCallback(BaseCallbackHandler):
         # Names are code-owned in this project; no arbitrary plugin names exported.
         name=(serialized or {}).get('name','')
         allowed={
-            'task','read_memory','remember','list_skills','read_skill','read_skill_resource','request_order_info',
+            'task','read_memory','remember','forget_memory','list_skills','read_skill','read_skill_resource','request_order_info',
             'inspect_schema_map','execute_readonly_sql','query_duckdb_olap','generate_echarts_schema',
             'submit_heavy_analytics_job','execute_writeback_sql','export_sensitive_data',
         }

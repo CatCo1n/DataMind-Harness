@@ -245,3 +245,27 @@ export interface SchemaOverview {
   tables: SchemaTableSummary[];
   edges: SchemaEdgeSummary[];
 }
+
+// ===== 三层记忆白盒管理 =====
+export type MemoryType = "semantic" | "procedural" | "episodic";
+
+export interface MemoryItemRecord {
+  id: string;
+  type: MemoryType;
+  key: string;
+  content: string;
+  summary: string;
+  tier: "warm" | "cold";
+  confidence: number;
+  access_count: number;
+  created_at: string;
+  updated_at: string;
+  is_stable_preference: boolean;
+}
+
+export interface MemoryListResponse {
+  user_id: string;
+  semantic: MemoryItemRecord[];
+  procedural: MemoryItemRecord[];
+  episodic: MemoryItemRecord[];
+}

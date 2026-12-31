@@ -12,7 +12,9 @@ from __future__ import annotations
 import json
 import time
 from datetime import datetime
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Literal, Optional, Sequence, Tuple
+
+from pydantic import BaseModel, Field
 
 from . import namespaces as ns
 from . import scoring
@@ -74,6 +76,76 @@ _LAST_SWEEP: Dict[str, float] = {}
 def reset_sweep_state() -> None:
     """清空节流状态（测试用）。"""
     _LAST_SWEEP.clear()
+
+
+class _MemoryConflictDecision(BaseModel):
+    """写前冲突裁决结果（Mem0 范式：ADD / UPDATE / NOOP）。"""
+
+    action: Literal["ADD", "UPDATE", "NOOP"] = Field(
+        description="ADD=无冲突新增；UPDATE=修正或替代某条旧记忆；NOOP=与已有记忆语义重复无需写入"
+    )
+    target_id: str = Field(
+        default="",
+        description="action 为 UPDATE 或 NOOP 时对应的旧记忆 id；ADD 时留空",
+    )
+
+
+_CONFLICT_SYSTEM_PROMPT = (
+    "你是长期记忆冲突裁决器。给定一条新记忆和若干条检索出的已有语义记忆，判断新记忆与已有记忆的关系：\n"
+    "1. 如果新记忆与某条已有记忆语义完全等价或已被包含，返回 action='NOOP' 并填写该条 target_id。\n"
+    "2. 如果新记忆是在修改、覆盖、更新或否定某条已有记忆的口径/偏好/规则（即使措辞或 key 不同），"
+    "返回 action='UPDATE' 并填写被替代那条的 target_id。\n"
+    "3. 如果新记忆与所有已有记忆讨论的不是同一主题、互不冲突，返回 action='ADD' 且 target_id=''。\n"
+    "只输出结构化结果，不要解释。"
+)
+
+
+def _decide_memory_conflict(
+    new_content: str,
+    candidates: Sequence[MemoryItem],
+    *,
+    llm: Any = None,
+) -> Optional[_MemoryConflictDecision]:
+    """调用轻量模型做写前语义冲突裁决；模型不可用时返回 None 安全降级为 ADD。"""
+    if not candidates:
+        return None
+    model = llm
+    if model is None:
+        try:
+            from ..config import get_llm
+
+            model = get_llm(thinking=False, timeout=8, max_tokens=200)
+        except Exception as exc:
+            from ..log_utils import agent_logger
+
+            agent_logger.warning(f"Memory conflict LLM init failed: {exc}")
+            return None
+    try:
+        payload = {
+            "new_memory": new_content,
+            "existing_memories": [
+                {"id": item.id, "key": item.key, "content": item.content}
+                for item in candidates
+            ],
+        }
+        structured = model.with_structured_output(_MemoryConflictDecision)
+        result = structured.invoke(
+            [
+                {"role": "system", "content": _CONFLICT_SYSTEM_PROMPT},
+                {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+            ],
+            config={"tags": ["internal_memory_llm"]},
+        )
+        if isinstance(result, _MemoryConflictDecision):
+            return result
+        if isinstance(result, dict):
+            return _MemoryConflictDecision(**result)
+    except Exception as exc:
+        from ..log_utils import agent_logger
+
+        agent_logger.warning(f"Memory conflict decision failed: {exc}")
+        return None
+    return None
 
 
 class MemoryKeeper:
@@ -177,7 +249,7 @@ class MemoryKeeper:
         if current is not None and current.content == content:
             current.touch()
             return self.put(current)
-
+        # current是被替代的语义记忆
         if current is not None:
             replacement = MemoryItem(
                 id=new_id("sem"),
@@ -190,6 +262,7 @@ class MemoryKeeper:
                 confidence=confidence,
                 evidence=evidence,
             )
+            # 这里穿的是被谁替代导致失效的字段
             current.invalidate(by=replacement.id)
             self.put(current)
         else:
@@ -257,6 +330,151 @@ class MemoryKeeper:
         items = [i for i in self.list_items(SEMANTIC) if i.key == key]
         items.sort(key=lambda i: i.created_at, reverse=True)
         return items
+
+    def invalidate_by_id(
+        self,
+        memory_type: str,
+        item_id: str,
+        *,
+        by: Optional[str] = None,
+    ) -> Optional[MemoryItem]:
+        """按记忆 ID 软失效（打上 invalidated_at，沉入 COLD 留档审计）。"""
+        if not self.available or not item_id:
+            return None
+        item = self.get(memory_type, item_id)
+        if item is None or item.is_invalidated():
+            return None
+        item.invalidate(by=by)
+        return self.put(item)
+
+    def forget_by_key_or_query(
+        self,
+        query_or_key: str,
+        *,
+        types: Optional[Iterable[str]] = None,
+    ) -> List[MemoryItem]:
+        """用户显式遗忘：优先按精确 key / id 失效，未命中则按检索 Top-1 软失效。"""
+        target = (query_or_key or "").strip()
+        if not self.available or not target:
+            return []
+        wanted = set(types) if types else {SEMANTIC, PROCEDURAL}
+        now_dt = datetime.now()
+
+        # 1. 精确匹配 key 或 id
+        exact_matches = [
+            item
+            for mtype in wanted
+            for item in self.list_items(mtype)
+            if item.is_valid(now_dt) and (item.key == target or item.id == target)
+        ]
+        if exact_matches:
+            invalidated: List[MemoryItem] = []
+            for item in exact_matches:
+                item.invalidate(by="user_forget")
+                saved = self.put(item)
+                if saved is not None:
+                    invalidated.append(saved)
+            return invalidated
+
+        # 2. 按 BM25 + 衰减检索召回最相关的一条进行软失效（避免误伤无关记忆）
+        hits = self.search(target, k=1, types=wanted, now=now_dt, touch=False)
+        if not hits:
+            return []
+        top_item, _ = hits[0]
+        top_item.invalidate(by="user_forget")
+        saved = self.put(top_item)
+        return [saved] if saved is not None else []
+
+    def resolve_and_upsert_semantic(
+        self,
+        content: str,
+        *,
+        key: str = "",
+        summary: str = "",
+        confidence: float = 0.9,
+        evidence: str = "",
+        source: Optional[dict] = None,
+        llm: Any = None,
+    ) -> Tuple[Optional[MemoryItem], str]:
+        """Mem0 范式写前冲突消解（Retrieve-before-Write + ADD/UPDATE/NOOP）。
+
+        解决自由记忆 key 不统一导致的旧记忆无法失效、新旧规则并存污染问题：
+        1. 若显式传入的 key 已命中有效语义记忆，直接走双时态覆盖（或完全相同时 NOOP）；
+        2. 否则先从有效语义记忆中检索 Top-3 相似条目；
+        3. 交给轻量裁决模型判定 ADD / UPDATE / NOOP，命中 UPDATE 时按旧记忆 id 软失效并继承旧 key。
+        """
+        cleaned = (content or "").strip()
+        explicit_key = (key or "").strip()
+        if not self.available or not cleaned:
+            return None, "NOOP"
+
+        # Fast-path 1：显式 key 已存在有效记录，无需消耗 LLM 裁决
+        if explicit_key:
+            current = self.active_semantic(explicit_key)
+            if current is not None:
+                if current.content.strip() == cleaned:
+                    current.touch()
+                    return self.put(current), "NOOP"
+                saved = self.upsert_semantic(
+                    explicit_key,
+                    cleaned,
+                    summary=summary,
+                    confidence=confidence,
+                    evidence=evidence,
+                    source=source,
+                )
+                return saved, "UPDATE"
+
+        # Retrieve-before-Write：检索当前用户有效语义记忆 Top-3
+        hits = self.search(cleaned, k=3, types=(SEMANTIC,), touch=False)
+        candidates = [item for item, _ in hits]
+
+        # 完全重复直接 NOOP
+        for cand in candidates:
+            if cand.content.strip() == cleaned:
+                cand.touch()
+                return self.put(cand), "NOOP"
+
+        # 有相似候选时进行三态冲突裁决
+        if candidates:
+            decision = _decide_memory_conflict(cleaned, candidates, llm=llm)
+            if decision is not None:
+                by_id = {c.id: c for c in candidates}
+                if decision.action == "NOOP":
+                    matched = by_id.get(decision.target_id) or candidates[0]
+                    matched.touch()
+                    return self.put(matched), "NOOP"
+                if decision.action == "UPDATE" and decision.target_id in by_id:
+                    target = by_id[decision.target_id]
+                    # 优先继承旧记忆的逻辑 key（避免用自由 key 破坏标准偏好 key 映射）
+                    inherited_key = target.key or explicit_key or cleaned[:40]
+                    replacement = MemoryItem(
+                        id=new_id("sem"),
+                        type=SEMANTIC,
+                        content=cleaned,
+                        summary=summary or f"{_PREFERENCE_LABELS.get(inherited_key, inherited_key)}：{cleaned}",
+                        key=inherited_key,
+                        tags=list(target.tags) if target.tags else ["preference", inherited_key],
+                        source=source or {},
+                        confidence=confidence,
+                        evidence=evidence,
+                        supersedes=target.id,
+                    )
+                    target.invalidate(by=replacement.id)
+                    self.put(target)
+                    return self.put(replacement), "UPDATE"
+
+        # ADD 路径（无相似候选，或裁决为 ADD，或裁决模型不可用安全降级）
+        final_key = explicit_key or cleaned[:40]
+        saved = self.upsert_semantic(
+            final_key,
+            cleaned,
+            summary=summary,
+            confidence=confidence,
+            evidence=evidence,
+            source=source,
+        )
+        return saved, "ADD"
 
     # ============================================================
     # 情节记忆：一次会话一条，按 thread_id 幂等
@@ -547,7 +765,7 @@ class MemoryKeeper:
             return []
         wanted = set(types) if types else {SEMANTIC, EPISODIC, PROCEDURAL}
         now_dt = now or datetime.now()
-
+        # 有效性检查,如果新的语义记忆进来,内部key相同的话,会把旧记忆置无效,打入冷记忆层
         candidates = [
             # 类型过滤和有效性检查
             item for item in self.all_items()

@@ -65,22 +65,55 @@ class ReviewExecutionGate(AgentMiddleware):
     # 修改成只要本轮调过任何数仓查数/图表工具,门禁就会升级级别就好了(已修改)
     state_schema = HarnessPhaseState
 
-    def __init__(self, config):
+    _MEMORY_CONTEXT_MARKER = "【本轮生效的用户记忆与操作规程】"
+
+    def __init__(self, config, memory_context_provider=None):
         self.config = config
+        self._memory_context_provider = memory_context_provider
+
+    def _attach_memory_context(self, rubric: str) -> str:
+        """把本轮已注入主模型的 WARM 记忆与预召回 SOP 同步给 Grader，防止 Grader 盲区误判主模型编造 SOP。"""
+        if not rubric or self._memory_context_provider is None or self._MEMORY_CONTEXT_MARKER in rubric:
+            return rubric
+        try:
+            mem_ctx = (self._memory_context_provider() or "").strip()
+        except Exception:
+            mem_ctx = ""
+        if not mem_ctx:
+            return rubric
+        return (
+            f"{rubric}\n\n{self._MEMORY_CONTEXT_MARKER}"
+            "（以下内容已由系统注入主模型上下文，主模型按其中的口径/过滤条件/SOP 筛选或汇总数据属于合规执行，绝非编造）：\n"
+            f"{mem_ctx[:2000]}"
+        )
 
     def after_agent(self, state, runtime):
         # 框架底层如果rubric字段你为空不会拉起质检模型
         signals, writes = execution_signals(state)
         updates = {"_review_signals": signals, "_review_write_attempted": writes}
-        if not signals or self.config.get("review", {}).get("mode") == "never":
+        if self.config.get("review", {}).get("mode") == "never":
             return updates
+
+        current_rubric = state.get("rubric") or ""
         # 由修改痕迹但是rubric为空,此时就是我们自己的路由判断判轻了,但是模型却进行了sql更新之类的,需要升级级别
-        if not state.get("rubric"):
+        if signals and not current_rubric:
             route = ReviewRoute(decision="review", reason="执行信号升级", checks=["sources", "constraints"])
-            rubric = compose_rubric(route, self.config)
-            updates.update(rubric=rubric, _harness_rubric_source="auto", **reset_grading(rubric))
-        updates["review_decision"] = {**state.get("review_decision", {}), "decision": "review",
-                                      "source": "execution", "signals": signals}
+            current_rubric = compose_rubric(route, self.config)
+            enriched = self._attach_memory_context(current_rubric)
+            updates.update(rubric=enriched, _harness_rubric_source="auto", **reset_grading(enriched))
+            updates["review_decision"] = {**state.get("review_decision", {}), "decision": "review",
+                                          "source": "execution", "signals": signals}
+            return updates
+
+        if current_rubric:
+            enriched = self._attach_memory_context(current_rubric)
+            if enriched != current_rubric:
+                updates["rubric"] = enriched
+                updates["_active_rubric"] = enriched
+
+        if signals:
+            updates["review_decision"] = {**state.get("review_decision", {}), "decision": "review",
+                                          "source": "execution", "signals": signals}
         return updates
 
 

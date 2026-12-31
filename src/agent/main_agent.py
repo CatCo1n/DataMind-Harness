@@ -348,8 +348,8 @@ def create_main_agent(
     # 上面其实并没有把 read_memory 和 remember 放进去
     # 靠这个开关决定要不要让大模型读这两个工具
     if DEFAULT_MEMORY_CONFIG.memory_tools_enabled:
-        from .tools.memory_tools import read_memory, remember
-        custom_tools.extend([read_memory, remember])
+        from .tools.memory_tools import forget_memory, read_memory, remember
+        custom_tools.extend([read_memory, remember, forget_memory])
     all_tools = mcp_tools + custom_tools
 
     # Prompt disclosure is independent from physical sandbox file synchronization.
@@ -473,6 +473,11 @@ def create_main_agent(
     # before_agent / after_agent：在整个 Agent 循环开始前和完全结束后各运行一次。
     # 有两种方式类继承和修饰器 两种方式差不多这里用的是类继承
     # 修饰器的话 你在对应方法上面写一个例如@wrap_model_call即可,方法名任意
+    warm_memory_middleware = WarmMemoryMiddleware(
+        store=store,
+        user_id=user_context.user_id,
+    )
+
     middlewares = [
         # 在你使用的 LangChain / Deep Agents 框架中，列表的位置本身就是语义，顺序变化会直接改变中间件的执行逻辑、包裹层级以及最终效果。
         # --- 自定义中间件（执行顺序 1→7）---
@@ -487,7 +492,7 @@ def create_main_agent(
         # 阶段状态机与评审编排中间件
         HarnessPhaseMiddleware(router_model=router_llm),               # 2. 混合路由 + rubric 注入
         ContextInjectionMiddleware(user_context=user_context),        # 3. 用户上下文注入
-        WarmMemoryMiddleware(store=store, user_id=user_context.user_id), # 拿偏好装到提示词
+        warm_memory_middleware,                                       # 拿偏好与预召回 SOP 装到提示词
         ProgressiveSkillsMiddleware(skill_catalog),
         # 下面两个中间件是把skill同步到沙箱的代码
         skills_sync_middleware,                                       # 4. 基础 Skills 同步
@@ -502,7 +507,10 @@ def create_main_agent(
         # --- Harness 评审器（RubricMiddleware）---
         # 收到 rubric 后，grader 子Agent 结构化产出 satisfied/needs_revision/failed，
         SafeRubricMiddleware(model=grader_llm, max_iterations=_review_max_iterations),
-        ReviewExecutionGate(_harness_config),  # after_agent 逆序：先升级，再审查(洋葱模型)
+        ReviewExecutionGate(
+            _harness_config,
+            memory_context_provider=warm_memory_middleware.get_turn_memory_context,
+        ),  # after_agent 逆序：先升级并同步 WARM/SOP 记忆上下文，再审查(洋葱模型)
 
         # --- 框架内置中间件（调用限制）---
         ModelCallLimitMiddleware(run_limit=MAX_MODEL_CALLS),          # 模型调用上限

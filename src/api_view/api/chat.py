@@ -369,7 +369,8 @@ async def stream_chat_response(
                 # 这里先拿出 metadata = chunk[1]，一旦发现 tags 里有 "review_router"，直接 continue 吞掉
                 # 不需要对grader模型处理,因为底层不会把流传出去
                 metadata = chunk[1] if isinstance(chunk, (tuple, list)) and len(chunk) > 1 else {}
-                if isinstance(metadata, dict) and "review_router" in (metadata.get("tags") or []):
+                msg_tags = set(metadata.get("tags") or []) if isinstance(metadata, dict) else set()
+                if msg_tags & {"review_router", "internal_memory_llm"}:
                     continue
                 # chunk 格式: (message_chunk, metadata_dict)
                 if isinstance(chunk, (list, tuple)) and len(chunk) >= 1:
@@ -470,8 +471,15 @@ async def stream_chat_response(
                     })
                     continue
 
-                # AIMessage 纯文本 → token 事件
-                if content and isinstance(content, str) and content.strip():
+                # AIMessage 纯文本 → token 事件（严格过滤 HumanMessage / rubric_grader 内部打回消息，避免泄露到聊天框）
+                token_name = getattr(token, "name", None)
+                if (
+                    token_type in ("ai", "AIMessageChunk")
+                    and token_name != "rubric_grader"
+                    and content
+                    and isinstance(content, str)
+                    and content.strip()
+                ):
                     # 首次收到 token 时结束 thinking
                     if not thinking_emitted:
                         yield sse_event("thinking", {"status": "end"})

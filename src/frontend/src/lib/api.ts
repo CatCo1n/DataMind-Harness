@@ -1,6 +1,8 @@
 import {
   Conversation,
   ChatRequest,
+  MemoryListResponse,
+  MemoryType,
   ResumeRequest,
   SchemaOverview,
 } from "./types";
@@ -141,4 +143,77 @@ export async function getSchemaOverview(): Promise<SchemaOverview> {
   const res = await fetch(`${BASE_URL}/schema/overview`);
   if (!res.ok) throw new Error(`获取数仓血缘概览失败 (${res.status})`);
   return res.json();
+}
+
+// ===== 三层记忆白盒管理 API =====
+export async function getMemories(): Promise<MemoryListResponse> {
+  const { userId } = getCurrentUser();
+  const res = await fetch(
+    `${BASE_URL}/memories?user_id=${encodeURIComponent(userId)}`
+  );
+  if (!res.ok) throw new Error(`获取记忆列表失败 (${res.status})`);
+  return res.json();
+}
+
+export async function createMemory(
+  memoryType: "semantic" | "procedural",
+  content: string,
+  trigger?: string
+): Promise<{ action: string }> {
+  const { userId } = getCurrentUser();
+  const res = await fetch(`${BASE_URL}/memories`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      user_id: userId,
+      memory_type: memoryType,
+      content,
+      trigger: trigger || "",
+    }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `添加记忆失败 (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function updateMemory(
+  memoryType: "semantic" | "procedural",
+  itemId: string,
+  content: string,
+  trigger?: string
+): Promise<void> {
+  const { userId } = getCurrentUser();
+  const res = await fetch(
+    `${BASE_URL}/memories/${encodeURIComponent(memoryType)}/${encodeURIComponent(itemId)}`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        user_id: userId,
+        content,
+        trigger: trigger || "",
+      }),
+    }
+  );
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `更新记忆失败 (${res.status})`);
+  }
+}
+
+export async function deleteMemory(
+  memoryType: MemoryType,
+  itemId: string
+): Promise<void> {
+  const { userId } = getCurrentUser();
+  const res = await fetch(
+    `${BASE_URL}/memories/${encodeURIComponent(memoryType)}/${encodeURIComponent(itemId)}?user_id=${encodeURIComponent(userId)}`,
+    { method: "DELETE" }
+  );
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `删除记忆失败 (${res.status})`);
+  }
 }

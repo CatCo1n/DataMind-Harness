@@ -106,7 +106,7 @@ class SkillsSyncMiddleware(AgentMiddleware):
                 generation is not None
                 and generation != self._last_sandbox_generation
             ):
-                self.invalidate()# 一键清空所有已同步缓存字典
+                self.invalidate()# 一键清空所有已同步缓存字典(内存0
             self._sync_to_sandbox()# # 增量强制重灌，把技能重新灌进新容器
             self._last_sandbox_generation = generation
         else:

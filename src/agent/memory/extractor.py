@@ -123,8 +123,7 @@ def _pick(text: str, table: Dict[str, str], *, require_trigger: bool) -> Optiona
     if not explicit and not _has_imperative(text):
         return None
     selected = None
-    # Prefer the last affirmative clause; do not turn a rejection into a
-    # positive preference. Ambiguous / temporary instructions are not stored.
+    # 负向偏好
     for clause in re.split(r"[，。；！？,;!?]|改成|改为|换成", text):
         if re.search(r"不要|别用|不用|不想|不喜欢|不再|不能|无需|这次|本次|临时|仅此|don't|do not", clause):
             continue
@@ -256,6 +255,100 @@ def extract_preferences(
 
 # ---------------------------------------------------------------- 情节摘要
 
+_BUSINESS_TOOLS = frozenset({
+    "inspect_schema_map",
+    "execute_readonly_sql",
+    "query_duckdb_olap",
+    "generate_echarts_schema",
+    "submit_heavy_analytics_job",
+    "execute_writeback_sql",
+    "export_sensitive_data",
+    "trigger_etl_pipeline",
+    "task",
+})
+
+_GREETING_PREFIX_RE = re.compile(
+    r"^(?:[\u4e00-\u9fffA-Za-z0-9\s]{0,16}(?:您好|你好)[！!，,\s]*)+"
+)
+_BOILERPLATE_PREFIX_RE = re.compile(
+    r"^(?:(?:好的|明白|没问题|根据您的要求|按照您的要求|为您查询如下|已为您完成)[！!，,：:\s]*)+"
+)
+_MARKDOWN_NOISE_RE = re.compile(r"(\*\*|__|`+|#+\s*)")
+
+_EPISODE_DIGEST_PROMPT = (
+    "你是 BI 任务归档摘要器。把下面这轮分析对话提炼成**高信息密度的 3 行纯文本工作日志**，总字数不超过 160 字。\n"
+    "要求：\n"
+    "1. 严禁出现寒暄语（如“您好”“根据您的要求”）和任何 Markdown 符号（**、#、`）。\n"
+    "2. 保留核心实体名称/ID、关键数值（金额/比率/排名）以及写回或审批的最终状态（通过/拒绝/未落库）。\n"
+    "3. 严格按以下 3 行格式输出，不要额外解释：\n"
+    "任务：<一句话概括本轮分析目标>\n"
+    "结论：<核心实体与关键数据结论>\n"
+    "结果：<最终动作或状态，无写回/导出则写“已完成只读分析”>"
+)
+
+
+def _clean_episode_text(text: str) -> str:
+    """剥离 AI 回复里的寒暄开头和 Markdown 噪音符号。"""
+    cleaned = _MARKDOWN_NOISE_RE.sub("", text or "")
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    cleaned = _GREETING_PREFIX_RE.sub("", cleaned).strip()
+    cleaned = _BOILERPLATE_PREFIX_RE.sub("", cleaned).strip()
+    return cleaned
+
+
+def _truncate_sentence(text: str, limit: int) -> str:
+    """按完整句号/分号截断，避免断在半句话上。"""
+    if len(text) <= limit:
+        return text
+    snippet = text[:limit]
+    for sep in ("。", "；", "！", "!", ";"):
+        pos = snippet.rfind(sep)
+        if pos >= int(limit * 0.45):
+            return snippet[: pos + 1]
+    return snippet.rstrip("，,、：: ") + "…"
+
+
+def _llm_summarize_episode(
+    goal: str,
+    outcome: str,
+    tools: Sequence[str],
+    *,
+    llm: Any = None,
+) -> Optional[str]:
+    """用轻量模型提炼 3 行结构化情节摘要；失败返回 None 安全降级到规则清洗版。"""
+    model = llm
+    if model is None:
+        try:
+            from ..config import get_llm
+
+            model = get_llm(thinking=False, timeout=6, max_tokens=200)
+        except Exception:
+            return None
+    try:
+        user_payload = (
+            f"用户目标：{goal[:200]}\n"
+            f"调用工具：{', '.join(tools[:10]) if tools else '无'}\n"
+            f"最终回复：{outcome[:1200]}"
+        )
+        response = model.invoke(
+            [
+                {"role": "system", "content": _EPISODE_DIGEST_PROMPT},
+                {"role": "user", "content": user_payload},
+            ],
+            config={"tags": ["internal_memory_llm"]},
+        )
+        raw = getattr(response, "content", response)
+        if not isinstance(raw, str):
+            return None
+        cleaned = _MARKDOWN_NOISE_RE.sub("", raw).strip()
+        lines = [line.strip() for line in cleaned.splitlines() if line.strip()]
+        if not lines:
+            return None
+        return "\n".join(lines[:3])[:260]
+    except Exception:
+        return None
+
+
 def _classify(text: str) -> str:
     for task_type, keywords in TASK_TYPE_KEYWORDS.items():
         if any(k in text for k in keywords):
@@ -267,8 +360,11 @@ def summarize_episode(
     messages: Sequence[Any],
     config: Optional[MemoryConfig] = None,
     thread_id: str = "",
+    *,
+    llm: Any = None,
+    use_llm: bool = True,
 ) -> Dict[str, Any]:
-    """把一轮会话压成一条情节记忆。"""
+    """把一轮高价值业务会话压成一条结构化情节记忆（过滤纯闲聊）。"""
     cfg = config or DEFAULT_MEMORY_CONFIG
     window = list(messages or [])
     if not window:
@@ -297,19 +393,35 @@ def summarize_episode(
         standalone = _tool_name_of(message)
         if standalone and _role_of(message) == "tool" and standalone not in tools:
             tools.append(standalone)
-    # 4. 截断与组装
-    limit = max(80, cfg.episode_summary_chars)
-    summary_parts = []
-    if goal:
-        summary_parts.append(f"目标：{goal[:120]}")
-    if outcome:
-        summary_parts.append(f"结论：{outcome[:limit]}")
-    summary = " ｜ ".join(summary_parts) or "（无有效内容）"
-    # 5. 关键词字典分类（不调模型）
+
+    # 4. 关键词分类 + 归档门禁：纯闲聊/未调用业务工具的短问答不归档，避免噪音污染
     task_type = _classify(f"{goal} {outcome}")
+    has_business_tool = any(t in _BUSINESS_TOOLS for t in tools)
+    if not has_business_tool and task_type == "general" and len(goal) < 30:
+        return {}
+
+    # 5. 生成高信息密度摘要：业务任务优先走轻量 LLM 3 行提炼，失败降级到去客套+整句截断
+    summary = ""
+    if use_llm and (has_business_tool or llm is not None):
+        summary = _llm_summarize_episode(goal, outcome, tools, llm=llm) or ""
+
+    if not summary:
+        limit = max(80, cfg.episode_summary_chars)
+        clean_goal = _truncate_sentence(_clean_episode_text(goal), 100)
+        clean_outcome = _truncate_sentence(_clean_episode_text(outcome), limit)
+        parts = []
+        if clean_goal:
+            parts.append(f"任务：{clean_goal}")
+        if clean_outcome:
+            parts.append(f"结论：{clean_outcome}")
+        if tools:
+            parts.append(f"工具：{', '.join(tools[:5])}")
+        summary = "\n".join(parts) or "（无有效内容）"
+
     tags = [task_type]
     if tools:
         tags.append("tools")
+        tags.extend(tools[:5])
 
     return {
         "goal": goal[:200],

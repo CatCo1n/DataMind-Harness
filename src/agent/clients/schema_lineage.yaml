@@ -75,9 +75,9 @@ relationships:
   right_table: fact_order_items
   right_col: product_id
   source: physical_fk
-  verified_count: 30
+  verified_count: 31
   inclusion_ratio: 1.0
-  last_verified_at: '2026-12-31T15:52:08'
+  last_verified_at: '2026-12-31T19:37:19'
 - left_table: dim_products
   left_col: product_id
   right_table: fact_purchase_orders
@@ -91,17 +91,17 @@ relationships:
   right_table: fact_returns
   right_col: product_id
   source: physical_fk
-  verified_count: 35
+  verified_count: 49
   inclusion_ratio: 1.0
-  last_verified_at: '2026-12-31T15:49:56'
+  last_verified_at: '2026-12-31T20:23:38'
 - left_table: dim_products
   left_col: supplier_id
   right_table: dim_suppliers
   right_col: supplier_id
   source: semantic_layer
-  verified_count: 54
+  verified_count: 69
   inclusion_ratio: 1.0
-  last_verified_at: '2026-12-31T15:52:08'
+  last_verified_at: '2026-12-31T20:23:38'
 - left_table: dim_suppliers
   left_col: supplier_id
   right_table: fact_ap_settlements
@@ -163,25 +163,25 @@ relationships:
   right_table: fact_orders
   right_col: order_id
   source: physical_fk
-  verified_count: 26
+  verified_count: 27
   inclusion_ratio: 1.0
-  last_verified_at: '2026-12-31T15:52:02'
+  last_verified_at: '2026-12-31T19:37:19'
 - left_table: fact_order_items
   left_col: order_id
   right_table: fact_returns
   right_col: order_id
   source: sql_ast_mined
-  verified_count: 24
+  verified_count: 25
   inclusion_ratio: 1.0
-  last_verified_at: '2026-12-31T15:52:08'
+  last_verified_at: '2026-12-31T19:37:19'
 - left_table: fact_order_items
   left_col: product_id
   right_table: fact_returns
   right_col: product_id
   source: sql_ast_mined
-  verified_count: 35
+  verified_count: 36
   inclusion_ratio: 1.0
-  last_verified_at: '2026-12-31T15:52:08'
+  last_verified_at: '2026-12-31T19:37:19'
 - left_table: fact_order_promotions
   left_col: order_id
   right_table: fact_orders
@@ -203,9 +203,9 @@ relationships:
   right_table: fact_returns
   right_col: order_id
   source: physical_fk
-  verified_count: 24
+  verified_count: 25
   inclusion_ratio: 1.0
-  last_verified_at: '2026-12-31T15:49:48'
+  last_verified_at: '2026-12-31T20:01:09'
 - left_table: fact_orders
   left_col: order_id
   right_table: fact_shipments
@@ -1809,4 +1809,176 @@ golden_sql_seed:
   - dim_products
   - dim_suppliers
   - fact_order_items
+  - fact_returns
+- question: ''
+  sql: "SELECT \n    s.region AS region,\n    SUM(o.gross_amount) AS total_gmv,\n\
+    \    SUM(o.shipping_fee) AS total_shipping,\n    SUM(o.discount_amount) AS total_discount,\n\
+    \    SUM(oi.line_profit) AS total_line_profit,\n    COALESCE(SUM(r.refund_amount),\
+    \ 0) AS total_refund,\n    -- 简易净利估算：总毛利 - 总运费 - 总折扣 - 退款额\n    SUM(oi.line_profit)\
+    \ - SUM(o.shipping_fee) - SUM(o.discount_amount) - COALESCE(SUM(r.refund_amount),\
+    \ 0) AS net_profit,\n    -- 净利率 = 净利 / GMV\n    (SUM(oi.line_profit) - SUM(o.shipping_fee)\
+    \ - SUM(o.discount_amount) - COALESCE(SUM(r.refund_amount), 0)) / NULLIF(SUM(o.gross_amount),\
+    \ 0) AS net_margin,\n    -- 退货率 = 退款额 / GMV\n    COALESCE(SUM(r.refund_amount),\
+    \ 0) / NULLIF(SUM(o.gross_amount), 0) AS return_rate\nFROM fact_orders o\nJOIN\
+    \ fact_order_items oi ON o.order_id = oi.order_id\nJOIN dim_products p ON oi.product_id\
+    \ = p.product_id\nJOIN dim_suppliers s ON p.supplier_id = s.supplier_id\nLEFT\
+    \ JOIN fact_returns r ON oi.order_id = r.order_id AND oi.product_id = r.product_id\n\
+    WHERE o.order_status = 'paid'\nGROUP BY s.region\nORDER BY net_margin DESC;"
+  tables:
+  - dim_products
+  - dim_suppliers
+  - fact_order_items
+  - fact_orders
+  - fact_returns
+- question: ''
+  sql: "SELECT \n    sup.supplier_id,\n    sup.supplier_name,\n    sup.region AS supplier_region,\n\
+    \    p.category,\n    p.product_name,\n    r.defect_reason,\n    COUNT(r.return_id)\
+    \ AS return_count,\n    SUM(r.refund_amount) AS total_refund_amount\nFROM fact_returns\
+    \ r\nJOIN dim_products p ON r.product_id = p.product_id\nJOIN dim_suppliers sup\
+    \ ON p.supplier_id = sup.supplier_id\nGROUP BY sup.supplier_id, sup.supplier_name,\
+    \ sup.region, p.category, p.product_name, r.defect_reason\nORDER BY total_refund_amount\
+    \ DESC;"
+  tables:
+  - dim_products
+  - dim_suppliers
+  - fact_returns
+- question: ''
+  sql: "SELECT \n    sup.supplier_name,\n    SUM(r.refund_amount) AS total_refund_by_supplier\n\
+    FROM fact_returns r\nJOIN dim_products p ON r.product_id = p.product_id\nJOIN\
+    \ dim_suppliers sup ON p.supplier_id = sup.supplier_id\nGROUP BY sup.supplier_id,\
+    \ sup.supplier_name\nORDER BY total_refund_by_supplier DESC;"
+  tables:
+  - dim_products
+  - dim_suppliers
+  - fact_returns
+- question: ''
+  sql: "SELECT \n    s.supplier_id,\n    s.supplier_name,\n    s.region,\n    COUNT(r.return_id)\
+    \ AS return_count,\n    SUM(r.refund_amount) AS total_refund_amount\nFROM fact_returns\
+    \ r\nJOIN dim_products p ON r.product_id = p.product_id\nJOIN dim_suppliers s\
+    \ ON p.supplier_id = s.supplier_id\nGROUP BY s.supplier_id, s.supplier_name, s.region\n\
+    ORDER BY total_refund_amount DESC;"
+  tables:
+  - dim_products
+  - dim_suppliers
+  - fact_returns
+- question: ''
+  sql: "SELECT \n    s.supplier_id,\n    s.supplier_name,\n    s.region,\n    s.status,\n\
+    \    COUNT(r.return_id) AS return_count,\n    SUM(r.refund_amount) AS total_refund_amount,\n\
+    \    STRING_AGG(CAST(r.defect_reason AS TEXT), ', ') AS defect_reasons\nFROM fact_returns\
+    \ r\nJOIN dim_products p ON r.product_id = p.product_id\nJOIN dim_suppliers s\
+    \ ON p.supplier_id = s.supplier_id\nWHERE s.status <> 'suspended'\nGROUP BY s.supplier_id,\
+    \ s.supplier_name, s.region, s.status\nHAVING SUM(r.refund_amount) > 5000\nORDER\
+    \ BY total_refund_amount DESC;"
+  tables:
+  - dim_products
+  - dim_suppliers
+  - fact_returns
+- question: ''
+  sql: "SELECT \n    s.supplier_id,\n    s.supplier_name,\n    s.region,\n    s.status,\n\
+    \    COUNT(DISTINCT r.return_id) AS return_count,\n    SUM(r.refund_amount) AS\
+    \ total_refund_amount,\n    SUM(fo.gross_amount) AS total_gmv\nFROM dim_suppliers\
+    \ s\nJOIN dim_products p ON s.supplier_id = p.supplier_id\nJOIN fact_returns r\
+    \ ON p.product_id = r.product_id\nJOIN fact_orders fo ON r.order_id = fo.order_id\n\
+    WHERE s.status = 'active'\nGROUP BY s.supplier_id, s.supplier_name, s.region,\
+    \ s.status\nORDER BY total_refund_amount DESC\nLIMIT 10;"
+  tables:
+  - dim_products
+  - dim_suppliers
+  - fact_orders
+  - fact_returns
+- question: ''
+  sql: "SELECT \n    s.supplier_id,\n    s.supplier_name,\n    s.region,\n    s.status,\n\
+    \    COUNT(DISTINCT r.return_id) AS return_count,\n    COALESCE(SUM(r.refund_amount),\
+    \ 0) AS total_refund_amount\nFROM dim_suppliers s\nLEFT JOIN dim_products p ON\
+    \ s.supplier_id = p.supplier_id\nLEFT JOIN fact_returns r ON p.product_id = r.product_id\n\
+    GROUP BY s.supplier_id, s.supplier_name, s.region, s.status\nORDER BY total_refund_amount\
+    \ DESC;"
+  tables:
+  - dim_products
+  - dim_suppliers
+  - fact_returns
+- question: ''
+  sql: SELECT status, COUNT(*) as cnt FROM dim_suppliers GROUP BY status;
+  tables:
+  - dim_suppliers
+- question: ''
+  sql: "SELECT \n    s.supplier_id,\n    s.supplier_name,\n    s.region,\n    s.status,\n\
+    \    r.return_id,\n    r.return_date,\n    r.refund_amount,\n    r.defect_reason,\n\
+    \    p.product_name\nFROM dim_suppliers s\nJOIN dim_products p ON s.supplier_id\
+    \ = p.supplier_id\nJOIN fact_returns r ON p.product_id = r.product_id\nORDER BY\
+    \ r.refund_amount DESC;"
+  tables:
+  - dim_products
+  - dim_suppliers
+  - fact_returns
+- question: ''
+  sql: "SELECT \n    s.supplier_id,\n    s.supplier_name,\n    s.region,\n    COUNT(r.return_id)\
+    \ AS return_count,\n    SUM(r.refund_amount) AS total_refund_amount\nFROM dim_suppliers\
+    \ s\nJOIN dim_products p ON s.supplier_id = p.supplier_id\nJOIN fact_returns r\
+    \ ON p.product_id = r.product_id\nGROUP BY s.supplier_id, s.supplier_name, s.region\n\
+    ORDER BY total_refund_amount DESC;"
+  tables:
+  - dim_products
+  - dim_suppliers
+  - fact_returns
+- question: ''
+  sql: "SELECT \n    s.supplier_id,\n    s.supplier_name,\n    s.region,\n    s.status,\n\
+    \    COUNT(r.return_id) AS return_count,\n    SUM(r.refund_amount) AS total_refund_amount\n\
+    FROM dim_suppliers s\nJOIN dim_products p ON s.supplier_id = p.supplier_id\nJOIN\
+    \ fact_returns r ON p.product_id = r.product_id\nWHERE s.status <> 'suspended'\n\
+    GROUP BY s.supplier_id, s.supplier_name, s.region, s.status\nHAVING SUM(r.refund_amount)\
+    \ > 5000\nORDER BY total_refund_amount DESC"
+  tables:
+  - dim_products
+  - dim_suppliers
+  - fact_returns
+- question: ''
+  sql: "SELECT \n    r.return_id,\n    p.product_name,\n    s.supplier_name,\n   \
+    \ r.refund_amount,\n    r.defect_reason\nFROM fact_returns r\nJOIN dim_products\
+    \ p ON r.product_id = p.product_id\nJOIN dim_suppliers s ON p.supplier_id = s.supplier_id\n\
+    WHERE s.supplier_id = 203"
+  tables:
+  - dim_products
+  - dim_suppliers
+  - fact_returns
+- question: ''
+  sql: "SELECT \n    s.supplier_id,\n    s.supplier_name,\n    s.region,\n    s.status,\n\
+    \    s.credit_score,\n    COUNT(r.return_id) AS return_count,\n    SUM(r.refund_amount)\
+    \ AS total_refund_amount,\n    STRING_AGG(DISTINCT r.defect_reason, ', ') AS defect_reasons\n\
+    FROM dim_suppliers s\nJOIN dim_products p ON s.supplier_id = p.supplier_id\nJOIN\
+    \ fact_returns r ON p.product_id = r.product_id\nGROUP BY s.supplier_id, s.supplier_name,\
+    \ s.region, s.status, s.credit_score\nORDER BY total_refund_amount DESC"
+  tables:
+  - dim_products
+  - dim_suppliers
+  - fact_returns
+- question: ''
+  sql: "SELECT \n    s.supplier_id,\n    s.supplier_name,\n    s.region,\n    s.status,\n\
+    \    s.credit_score,\n    COALESCE(COUNT(r.return_id), 0) AS return_count,\n \
+    \   COALESCE(SUM(r.refund_amount), 0) AS total_refund_amount,\n    STRING_AGG(DISTINCT\
+    \ r.defect_reason, ', ') AS defect_reasons\nFROM dim_suppliers s\nLEFT JOIN dim_products\
+    \ p ON s.supplier_id = p.supplier_id\nLEFT JOIN fact_returns r ON p.product_id\
+    \ = r.product_id\nGROUP BY s.supplier_id, s.supplier_name, s.region, s.status,\
+    \ s.credit_score\nORDER BY total_refund_amount DESC"
+  tables:
+  - dim_products
+  - dim_suppliers
+  - fact_returns
+- question: ''
+  sql: SELECT s.supplier_id, s.supplier_name, s.region, s.status, COUNT(r.return_id)
+    AS total_return_count, SUM(r.refund_amount) AS total_refund_amount FROM dim_suppliers
+    s JOIN dim_products p ON s.supplier_id = p.supplier_id JOIN fact_returns r ON
+    p.product_id = r.product_id GROUP BY s.supplier_id, s.supplier_name, s.region,
+    s.status ORDER BY total_refund_amount DESC
+  tables:
+  - dim_products
+  - dim_suppliers
+  - fact_returns
+- question: ''
+  sql: SELECT s.supplier_id, s.supplier_name, s.region, s.status, r.defect_reason,
+    r.refund_amount FROM dim_suppliers s JOIN dim_products p ON s.supplier_id = p.supplier_id
+    JOIN fact_returns r ON p.product_id = r.product_id
+  tables:
+  - dim_products
+  - dim_suppliers
   - fact_returns

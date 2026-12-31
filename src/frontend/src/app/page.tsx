@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Sidebar from "@/components/sidebar/Sidebar";
 import ChatArea from "@/components/chat/ChatArea";
 import SchemaDrawer from "@/components/schema/SchemaDrawer";
+import MemoryDrawer from "@/components/memory/MemoryDrawer";
 import { useChat } from "@/hooks/useChat";
 import { useHistory } from "@/hooks/useHistory";
 import { getMessages } from "@/lib/api";
@@ -14,6 +15,7 @@ export default function Home() {
   const history = useHistory();
   const wasStreaming = useRef(false);
   const [schemaOpen, setSchemaOpen] = useState(false);
+  const [memoryOpen, setMemoryOpen] = useState(false);
 
   // 聊天结束后自动刷新历史列表
   const refreshHistory = history.refresh;
@@ -88,6 +90,7 @@ export default function Home() {
         onSearchChange={history.setSearchQuery}
         onNewChat={chat.newChat}
         onOpenSchema={() => setSchemaOpen(true)}
+        onOpenMemory={() => setMemoryOpen(true)}
         onSelectThread={handleSelectThread}
         onDeleteThread={handleDeleteThread}
         onUserSwitch={handleUserSwitch}
@@ -112,6 +115,10 @@ export default function Home() {
         open={schemaOpen}
         onClose={() => setSchemaOpen(false)}
         onAskTable={chat.sendMessage}
+      />
+      <MemoryDrawer
+        open={memoryOpen}
+        onClose={() => setMemoryOpen(false)}
       />
     </div>
   );

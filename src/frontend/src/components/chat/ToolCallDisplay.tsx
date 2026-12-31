@@ -25,6 +25,7 @@ const BI_TOOL_LABELS: Record<string, { label: string; category: "data" | "chart"
   trigger_etl_pipeline: { label: "触发 ETL 回写任务 (HITL)", category: "write" },
   read_memory: { label: "检索长期记忆 (COLD)", category: "memory" },
   remember: { label: "写入业务口径/偏好记忆", category: "memory" },
+  forget_memory: { label: "遗忘/撤销历史记忆", category: "memory" },
   read_skill: { label: "按需读取分析 SOP 技能", category: "memory" },
   write_todos: { label: "更新任务规划清单", category: "memory" },
   task: { label: "委派专家子 Agent", category: "memory" },
