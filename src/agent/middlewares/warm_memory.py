@@ -70,11 +70,16 @@ class WarmMemoryMiddleware(AgentMiddleware):
         self._store = store
         self._user_id = user_id
 
+    # 之所以不一开始直接塞进系统提示此是因为,可能这一轮用户偏好改了,那么下一轮就应该用新的偏好,所以每轮都装配
+    # skill_catalog也是一样的道理,这一轮新下载了一个skill,那么下一轮必须让模型看到
+    # 很有意思的点是你如果看langfuse的trace会发现,每一轮模型调用之前都会打点skill和memory,因为这个在循环里面
     @measured('memory.refresh')
     def _refresh(self, request):
         brief = "（暂无跨会话记忆）"
         if self._store is not None:
             try:
+                # merge_preferences() 会先调 save_preferences(merged) 写进旧空间 ("user-preferences", user_id)（因为 recent_suppliers / recent_queries 这两个短期列表仍存在这里），
+                # 再把 4 大稳定偏好（图表、格式、货币、语言）逐条 upsert_semantic() 写进新空间 ("memories", user_id, "semantic")
                 keeper = MemoryKeeper(self._store, self._user_id)
                 # 平滑迁移老用户的历史偏好数据,这是一个典型的系统架构升级时的数据库兼容/数据迁移函数。
                 # 老版本系统：用户的偏好非常简单粗暴，直接以一个 JSON 字典存在旧命名空间 ("user-preferences", user_id) 下（里面只有几个简单的键值对）。

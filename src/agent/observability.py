@@ -85,7 +85,7 @@ def pseudonym(value):
 # 流程:
 # @traced_stream 修饰stream_chat_response 初始化Trace,调用start_observation开启根节点root,初始化回调器
 #   traced_config把回调器放进运行时配置里
-#   @measured/event() - 瞬时打点,调用start()不传parent_id,开辟根节点写第一层节点,span开启后更新,立马关闭soan,传入name,和自定义字段
+#   @measured/event() - 瞬时打点,调用start()不传parent_id,开辟根节点下第一层节点,span开启后更新,立马关闭span,传入name,和自定义字段
 #   期间遇到sse流,就根据需要瞬时打点
 #   内部官方源码自动调用on_方法,回调我自己写的on_方法,遇到on_start(),调用start(),传parent_id,开辟非第一层子节点,遇到on_end(),调用span.end()
 # 调用finish()关闭root根节点,reset恢复trace
@@ -145,19 +145,37 @@ class Trace:
             except Exception: pass
 
 
+def _emit_langsmith_event(name, numbers):
+    """若启用了 LangSmith，则将脱敏后的数值/布尔指标同步挂载到当前活跃的 LangSmith RunTree。"""
+    if (os.getenv("LANGSMITH_TRACING") or os.getenv("LANGCHAIN_TRACING_V2") or "").lower() != "true":
+        return
+    try:
+        from langsmith.run_helpers import get_current_run_tree
+        # 注意这里是新的树,上面是langfuse的树, 现在项目里langsmith只能瞬时打点
+        rt = get_current_run_tree()
+        if rt is None:
+            return
+        meta = {k: v for k, v in numbers.items() if isinstance(v, (int, float, bool))}
+        rt.add_event({"name": name, "kwargs": meta})
+    except Exception:
+        pass
+
+
 def event(name, **numbers):
     trace = _current.get()
     # 属性是自定义的
     # 属性值只能传数值（int、float）或布尔值（bool）
     if trace: trace.event(name, **numbers)
+    _emit_langsmith_event(name, numbers)
 
 # 计时打点
 class SpanTimer:
     """可跨异步迭代手动闭合、也可直接 with / async with 的计时 Span。"""
     # 用的时候先start_span返回SpanTimer,然后with或者async with
     # 或者手动 调用finish关闭(建议)
-    def __init__(self, span):
+    def __init__(self, span, name=""):
         self._span = span
+        self._name = name
         self._started = time.perf_counter()
         self._closed = False
 
@@ -165,14 +183,16 @@ class SpanTimer:
         if self._closed:
             return
         self._closed = True
+        meta = {k: v for k, v in numbers.items() if isinstance(v, (int, float, bool))}
+        meta.setdefault("duration_ms", (time.perf_counter() - self._started) * 1000)
         if self._span:
             try:
-                meta = {k: v for k, v in numbers.items() if isinstance(v, (int, float, bool))}
-                meta.setdefault("duration_ms", (time.perf_counter() - self._started) * 1000)
                 self._span.update(metadata=meta)
                 self._span.end()
             except Exception:
                 pass
+        if self._name:
+            _emit_langsmith_event(self._name, meta)
 
     def __enter__(self):
         return self
@@ -191,7 +211,7 @@ def start_span(name, parent=None, generation=False) -> SpanTimer:
     """开启一个持续计时 Span（支持跨迭代 .finish(...) 或 async with 自动闭合）。"""
     trace = _current.get()
     span = trace.start(name, parent=parent, generation=generation) if trace else None
-    return SpanTimer(span)
+    return SpanTimer(span, name=name)
 
 # def deco(func):
 #     def wrapper(*args, **kwargs):
@@ -306,7 +326,8 @@ class MetadataCallback(BaseCallbackHandler):
     def close(self):
         for run_id in list(self.spans): self.end(run_id,True)
 
-
+# 这个修饰器在stream_chat_response上面,所以按 单次 HTTP 请求 初始化Trace建树
+# 也就是说人工审批后,会重新建一个根节点
 def traced_stream(fn):
     @functools.wraps(fn)
     async def wrapped(*args, **kwargs):

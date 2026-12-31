@@ -203,10 +203,10 @@ async def stream_chat_response(
                         # 这个字段是在HarnessPhaseMiddleware.before_agent 产生,通过正则和jev_router判断路由
                         decision = chunk["review_decision"]
                         # state["review_decision"]不只存了decision,存了包括ReviewRoute全部字段和decision+resource
-                        event('review.decision', review=decision.get('decision')=='review')
                         signature = json.dumps(decision, ensure_ascii=False, sort_keys=True)
                         if signature != last_review_sig:
                             last_review_sig = signature
+                            event('review.decision', review=decision.get('decision')=='review')
                             harness_trace.append({"type": "review_decision", **decision,
                                                   "timestamp": datetime.now().isoformat()})
                     # --- 结构化阶段流转（来自 HarnessPhaseMiddleware 写入的 state.phase）---
